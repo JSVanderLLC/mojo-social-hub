@@ -142,7 +142,10 @@ def create_app(config=None, http=None):
         verifier = secrets.token_urlsafe(64)
         session["oauth"] = {"name": name, "state": state, "verifier": verifier,
                             "at": int(time.time())}
-        return redirect(module.authorize_url(cfg, state, verifier))
+        # Not a redirect: the page's form-action policy also applies to redirects
+        # that follow a form post, and browsers silently block the hop to the network.
+        return render_template("leaving.html", label=module.LABEL,
+                               url=module.authorize_url(cfg, state, verifier))
 
     @app.get("/callback/<name>")
     @login_required

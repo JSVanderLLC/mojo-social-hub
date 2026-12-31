@@ -1,5 +1,7 @@
+import re
 import sqlite3
 import time
+from html import escape, unescape
 from urllib.parse import parse_qs, urlparse
 
 import pytest
@@ -14,8 +16,12 @@ from tests.conftest import csrf_of
 def start_sign_in(client, name):
     """Press Connect and return the state the hub sent to the network."""
     response = client.post(f"/connect/{name}", data={"csrf": csrf_of(client, "/")})
-    assert response.status_code == 302
-    return response.headers["Location"], parse_qs(urlparse(response.headers["Location"]).query)
+    # A page, not a redirect: form-action 'self' would block a redirect after a form post.
+    assert response.status_code == 200
+    html = response.get_data(as_text=True)
+    location = unescape(re.search(r'id="continue" href="([^"]+)"', html).group(1))
+    assert f'content="0;url={escape(location)}"' in html
+    return location, parse_qs(urlparse(location).query)
 
 
 def connect_x(client, http):
