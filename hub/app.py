@@ -23,6 +23,9 @@ def create_app(config=None, http=None):
     app = Flask(__name__)
     app.secret_key = cfg.secret_key
     app.config.update(
+        # Its own name: other mojosystems.io apps set a domain-wide "session" cookie,
+        # and a browser sends both, so sharing the name breaks sign-in here.
+        SESSION_COOKIE_NAME="hub_session",
         SESSION_COOKIE_HTTPONLY=True,
         SESSION_COOKIE_SAMESITE="Lax",  # Lax so the cookie survives the return from a network
         SESSION_COOKIE_SECURE=cfg.base_url.startswith("https://"),
