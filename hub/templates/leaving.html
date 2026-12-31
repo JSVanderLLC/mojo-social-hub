@@ -1,0 +1,6 @@
+{% extends "base.html" %}
+{% block head %}<meta http-equiv="refresh" content="0;url={{ url }}">{% endblock %}
+{% block body %}
+<p>Taking you to {{ label }} to approve access.</p>
+<p><a class="button" id="continue" href="{{ url }}">Continue to {{ label }}</a></p>
+{% endblock %}
