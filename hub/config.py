@@ -17,6 +17,8 @@ class Config:
     meta_app_id: str
     meta_app_secret: str
     meta_graph_version: str
+    tiktok_client_key: str = ""
+    tiktok_client_secret: str = ""
 
     @classmethod
     def from_env(cls, env=None):
@@ -38,6 +40,8 @@ class Config:
             meta_app_id=get("META_APP_ID"),
             meta_app_secret=get("META_APP_SECRET"),
             meta_graph_version=get("META_GRAPH_VERSION", "v27.0"),
+            tiktok_client_key=get("TIKTOK_CLIENT_KEY"),
+            tiktok_client_secret=get("TIKTOK_CLIENT_SECRET"),
         )
 
     def missing_required(self):

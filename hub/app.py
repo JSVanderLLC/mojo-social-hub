@@ -1,5 +1,6 @@
 """The hub's web app: admin sign-in, connect accounts, test post, read replies."""
 import hmac
+import os
 import secrets
 import time
 from functools import wraps
@@ -8,7 +9,7 @@ from flask import (Flask, abort, flash, redirect, render_template, request,
                    session, url_for)
 
 from .config import Config
-from .providers import NETWORKS, SIGN_INS, ProviderError
+from .providers import NETWORKS, SIGN_INS, ProviderError, tiktok
 from .store import Store
 
 STATE_TTL = 600  # seconds a sign-in attempt stays valid
@@ -54,6 +55,9 @@ def create_app(config=None, http=None):
     @app.before_request
     def check_csrf():
         if request.method == "POST":
+            if request.endpoint == "tiktok_draft" and session.get("admin"):
+                # Set before the form is read. Only the signed-in admin may send a large body.
+                request.max_content_length = tiktok.MAX_VIDEO_BYTES + 64 * 1024
             sent = request.form.get("csrf", "")
             if not hmac.compare_digest(sent, session.get("csrf", "")) or not sent:
                 abort(400, "This form expired. Go back, reload the page and try again.")
@@ -185,6 +189,8 @@ def create_app(config=None, http=None):
     @app.route("/post/<provider>/<account_id>", methods=["GET", "POST"])
     @login_required
     def compose(provider, account_id):
+        if provider == tiktok.NAME:
+            return redirect(url_for("tiktok_draft", account_id=account_id))
         network = NETWORKS.get(provider)
         conn = store.get_connection(provider, account_id) if network else None
         if conn is None:
@@ -220,12 +226,61 @@ def create_app(config=None, http=None):
                                image_url=image_url, step=step, problem=problem,
                                provider=provider)
 
+    # ---- TikTok: send a video to the account's drafts -------------------
+    @app.route("/tiktok/<account_id>", methods=["GET", "POST"])
+    @login_required
+    def tiktok_draft(account_id):
+        conn = store.get_connection(tiktok.NAME, account_id)
+        if conn is None:
+            abort(404)
+        problem = None
+        if request.method == "POST":
+            video = request.files.get("video")
+            name = video.filename if video else ""
+            content_type = tiktok.VIDEO_TYPES.get(os.path.splitext(name)[1].lower())
+            size = video.stream.seek(0, os.SEEK_END) if video else 0
+            if not name:
+                problem = "Choose a video first."
+            elif content_type is None:
+                problem = "TikTok takes MP4, MOV or WebM videos."
+            elif not size:
+                problem = "That file is empty."
+            elif size > tiktok.MAX_VIDEO_BYTES:
+                problem = f"The hub can send videos up to {tiktok.MAX_VIDEO_MB} MB."
+            else:
+                video.stream.seek(0)
+                try:
+                    _, conn = load_connection(tiktok.NAME, account_id)
+                    publish_id = tiktok.send_draft(cfg, conn, video.stream, size, content_type,
+                                                   session=http)
+                except ProviderError as exc:
+                    problem = str(exc)
+                else:
+                    store.record_post(tiktok.NAME, account_id, publish_id, f"Video draft: {name}")
+                    flash("Sent to TikTok. Look for a notification in your TikTok inbox to finish and post it.")
+                    return redirect(url_for("home"))
+        return render_template("tiktok.html", conn=conn, problem=problem,
+                               max_mb=tiktok.MAX_VIDEO_MB)
+
+    @app.get("/tiktok/<account_id>/status")
+    @login_required
+    def tiktok_status(account_id):
+        publish_id = request.args.get("post", "")
+        if not publish_id:
+            abort(404)
+        try:
+            _, conn = load_connection(tiktok.NAME, account_id)
+            flash(tiktok.draft_status(cfg, conn, publish_id, session=http))
+        except ProviderError as exc:
+            flash(str(exc))
+        return redirect(url_for("home"))
+
     # ---- read replies --------------------------------------------------
     @app.get("/replies/<provider>/<account_id>")
     @login_required
     def replies(provider, account_id):
         remote_id = request.args.get("post", "")
-        if provider != "x" and not remote_id:
+        if provider == tiktok.NAME or (provider != "x" and not remote_id):
             abort(404)
         network = NETWORKS.get(provider)
         conn = store.get_connection(provider, account_id) if network else None

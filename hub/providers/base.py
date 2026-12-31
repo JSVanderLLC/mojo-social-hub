@@ -23,7 +23,10 @@ def call(method, url, *, session=None, **kwargs):
         data = response.json()
     except ValueError:
         data = {}
-    if response.status_code >= 400 or (isinstance(data, dict) and "error" in data and data["error"]):
+    error = data.get("error") if isinstance(data, dict) else None
+    if isinstance(error, dict) and error.get("code") == "ok":  # TikTok's way of saying it worked
+        error = None
+    if response.status_code >= 400 or error:
         raise ProviderError(f"{_host(url)} said: {_describe(data, response.status_code)}")
     return data
 

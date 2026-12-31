@@ -44,6 +44,7 @@ def cfg(tmp_path):
         x_client_id="xid", x_client_secret="xsecret",
         threads_app_id="tid", threads_app_secret="tsecret",
         meta_app_id="mid", meta_app_secret="msecret", meta_graph_version="v27.0",
+        tiktok_client_key="kid", tiktok_client_secret="ksecret",
     )
 
 
