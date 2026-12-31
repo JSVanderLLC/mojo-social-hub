@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block body %}
+<h2>Send a video to TikTok as {{ conn.account_name }}</h2>
+{% if problem %}<div class="flash problem">{{ problem }}</div>{% endif %}
+<p>The video goes to your TikTok inbox as a draft. Nothing is public until you open it in TikTok, add the caption and post it.</p>
+<form method="post" enctype="multipart/form-data">
+  <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+  <p><label>Video file<br><input type="file" name="video" accept=".mp4,.mov,.webm" required></label></p>
+  <p class="muted">MP4, MOV or WebM, up to {{ max_mb }} MB and 10 minutes. TikTok allows 5 unposted drafts in 24 hours.</p>
+  <button class="primary">Send to my TikTok drafts</button>
+</form>
+{% endblock %}

@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% set public = True %}
+{% block body %}
+<h2 style="font-size:1.8rem;line-height:1.2">Send your videos to TikTok from one place</h2>
+<p>Mojo Social Hub is for small businesses that market themselves. Connect your account, send a video from your computer, and finish the post in TikTok when you are ready.</p>
+<div class="card"><strong>1. Connect</strong><br>Sign in on TikTok's own page and approve access. The hub never sees your TikTok password.</div>
+<div class="card"><strong>2. Send a video</strong><br>Choose an MP4, MOV or WebM file. It arrives in your TikTok inbox as a draft.</div>
+<div class="card"><strong>3. Post it yourself</strong><br>Add your caption, sound and settings in TikTok. Nothing goes public until you post it.</div>
+<h2>Your accounts stay yours</h2>
+<p>Each business has its own private account. Access keys are stored encrypted, and you can disconnect a network or delete your account at any time.</p>
+<h2>Get access</h2>
+<p>New businesses currently join by invitation.{% if contact_email %} To ask for one, write to <a href="mailto:{{ contact_email }}">{{ contact_email }}</a>.{% endif %}</p>
+{% endblock %}

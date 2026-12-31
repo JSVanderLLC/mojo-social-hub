@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block body %}
+<h2>Customers</h2>
+{% if link %}<div class="flash">{{ note }}<br><code>{{ link }}</code><br><span class="muted">Copy it now. It is not shown again.</span></div>{% endif %}
+<form method="post" action="{{ url_for('invite') }}"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><button class="primary">Create invite link</button></form>
+{% for c in customers %}
+<div class="card"><div class="row"><div><strong>{{ c.business }}</strong><div class="muted">{{ c.email }}</div></div>
+<form method="post" action="{{ url_for('reset_link', account=c.id) }}"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><button>New password link</button></form></div></div>
+{% else %}<p class="muted">No customers yet.</p>{% endfor %}
+<p><a class="button" href="{{ url_for('home') }}">Back</a></p>
+{% endblock %}

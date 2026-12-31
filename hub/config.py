@@ -17,6 +17,10 @@ class Config:
     meta_app_id: str
     meta_app_secret: str
     meta_graph_version: str
+    tiktok_client_key: str = ""
+    tiktok_client_secret: str = ""
+    customer_networks: tuple = ("tiktok",)
+    contact_email: str = ""
 
     @classmethod
     def from_env(cls, env=None):
@@ -38,6 +42,11 @@ class Config:
             meta_app_id=get("META_APP_ID"),
             meta_app_secret=get("META_APP_SECRET"),
             meta_graph_version=get("META_GRAPH_VERSION", "v27.0"),
+            tiktok_client_key=get("TIKTOK_CLIENT_KEY"),
+            tiktok_client_secret=get("TIKTOK_CLIENT_SECRET"),
+            customer_networks=tuple(n.strip() for n in get("HUB_CUSTOMER_NETWORKS", "tiktok").split(",")
+                                    if n.strip()),
+            contact_email=get("HUB_CONTACT_EMAIL"),
         )
 
     def missing_required(self):

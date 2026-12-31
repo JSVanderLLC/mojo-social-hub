@@ -6,7 +6,13 @@ network really gives before the library, composer and calendar are built on top.
 
 ## What it does
 
-- One admin password protects every page.
+- The public home page, privacy policy and terms are open to everyone.
+- The owner signs in at `/owner` with the server's admin password. Other
+  businesses sign in at `/login`. Each sees only its own accounts and posts.
+- The owner creates one-time invite and new-password links under **Customers**.
+- Customers can connect only the networks in `HUB_CUSTOMER_NETWORKS`, TikTok by
+  default. X bills every post to the owner's credit, and Threads and Meta need
+  Meta's App Review before other businesses can connect.
 - **Connect** sends you to the network to approve access, then stores the
   access token encrypted in a local database. Tokens are never shown on a page
   and never written to logs.
@@ -14,6 +20,10 @@ network really gives before the library, composer and calendar are built on top.
   published, and only "Publish now" sends it.
 - **Read replies** lists replies or comments on a post sent from the hub. On X
   it lists recent mentions, which X bills at a fraction of a cent each.
+
+TikTok works differently: the hub sends a video file to the account's TikTok
+inbox as a draft, and you finish and post it inside TikTok. Posting directly
+needs TikTok's app review and audit, which refuse tools built for private use.
 
 One Meta sign-in connects every Facebook Page you tick and the Instagram
 professional account linked to each Page.
@@ -52,6 +62,11 @@ because each network only sends people back to an address registered with it.
      `https://hub.mojosystems.io/callback/threads`
    - Meta app, Facebook Login for Business, valid OAuth redirect URIs:
      `https://hub.mojosystems.io/callback/meta`
+   - TikTok app, Login Kit, redirect URI:
+     `https://hub.mojosystems.io/callback/tiktok`
+
+The web server in front of the hub must accept bodies up to 65 MB, because
+TikTok videos are uploaded through the hub.
 
 Keep `HUB_TOKEN_KEY` safe. If it is lost or changed, the stored tokens cannot
 be read and every account has to be connected again.
@@ -61,5 +76,5 @@ be read and every account has to be connected again.
     hub/app.py            pages and the sign-in flow
     hub/store.py          database and token encryption
     hub/providers/        one module per network
-    tests/                29 tests against stand-in networks
+    tests/                59 tests against stand-in networks
     deploy/               systemd unit and nginx site

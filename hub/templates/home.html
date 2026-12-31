@@ -7,9 +7,9 @@
     <strong>{{ item.label }}</strong>
     {% if item.configured %}
     <form method="post" action="{{ url_for('connect', name=item.name) }}"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><button class="primary">Connect</button></form>
-    {% else %}<span class="muted">App keys not on the server yet</span>{% endif %}
+    {% else %}<span class="muted">{{ "App keys not on the server yet" if g.is_owner else "Not available yet" }}</span>{% endif %}
   </div>
-  <div class="muted">Callback address to register with the network: <code>{{ item.callback }}</code></div>
+  {% if g.is_owner %}<div class="muted">Callback address to register with the network: <code>{{ item.callback }}</code></div>{% endif %}
 </div>
 {% endfor %}
 
@@ -21,7 +21,7 @@
       {% if conn.expires_at and conn.provider == 'threads' %}<div class="muted">Sign-in renews itself; lapses in {{ ((conn.expires_at - now) // 86400) }} days if the hub is not used.</div>{% endif %}
     </div>
     <div class="row">
-      <a class="button" href="{{ url_for('compose', provider=conn.provider, account_id=conn.account_id) }}">Test post</a>
+      <a class="button" href="{{ url_for('compose', provider=conn.provider, account_id=conn.account_id) }}">{{ 'Send a video' if conn.provider == 'tiktok' else 'Test post' }}</a>
       {% if conn.provider == 'x' %}<a class="button" href="{{ url_for('replies', provider='x', account_id=conn.account_id) }}">Read mentions</a>{% endif %}
       <form method="post" action="{{ url_for('disconnect', provider=conn.provider, account_id=conn.account_id) }}"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><button>Remove</button></form>
     </div>
@@ -33,9 +33,11 @@
 {% for post in posts %}
 <div class="card">
   <div class="row"><strong>{{ post.label }}</strong>
-    {% if post.provider != 'x' %}<a class="button" href="{{ url_for('replies', provider=post.provider, account_id=post.account_id, post=post.remote_id) }}">Read replies</a>{% endif %}
+    {% if post.provider == 'tiktok' %}<a class="button" href="{{ url_for('tiktok_status', account_id=post.account_id, post=post.remote_id) }}">Check status</a>
+    {% elif post.provider != 'x' %}<a class="button" href="{{ url_for('replies', provider=post.provider, account_id=post.account_id, post=post.remote_id) }}">Read replies</a>{% endif %}
   </div>
   <blockquote>{{ post.text }}</blockquote>
 </div>
 {% else %}<p class="muted">No posts yet.</p>{% endfor %}
+{% if not g.is_owner %}<p><a class="muted" href="{{ url_for('delete_account') }}">Delete my account</a></p>{% endif %}
 {% endblock %}

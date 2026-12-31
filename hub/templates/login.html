@@ -1,9 +1,11 @@
 {% extends "base.html" %}
 {% block body %}
+<h2>{{ 'Owner sign-in' if owner else 'Sign in' }}</h2>
 <form method="post" class="card">
   <input type="hidden" name="csrf" value="{{ csrf_token() }}">
-  <label for="password">Hub password</label>
-  <p><input id="password" type="password" name="password" autocomplete="current-password" autofocus required></p>
+  {% if not owner %}<p><label>Email<input type="email" name="email" autocomplete="username" autofocus required></label></p>{% endif %}
+  <p><label>{{ 'Hub password' if owner else 'Password' }}<input type="password" name="password" autocomplete="current-password" required></label></p>
   <button class="primary">Sign in</button>
 </form>
+{% if not owner %}<p class="muted">Forgot your password? Ask us for a new password link{% if contact_email %} at {{ contact_email }}{% endif %}. <a href="{{ url_for('owner_login') }}">Owner sign-in</a></p>{% endif %}
 {% endblock %}

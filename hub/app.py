@@ -1,17 +1,24 @@
-"""The hub's web app: admin sign-in, connect accounts, test post, read replies."""
+"""The hub's web app: public pages, sign-in, connect accounts, post, read replies."""
 import hmac
+import os
+import re
 import secrets
+import sqlite3
 import time
 from functools import wraps
 
-from flask import (Flask, abort, flash, redirect, render_template, request,
+from flask import (Flask, abort, flash, g, redirect, render_template, request,
                    session, url_for)
+from werkzeug.security import check_password_hash, generate_password_hash
 
 from .config import Config
-from .providers import NETWORKS, SIGN_INS, ProviderError
-from .store import Store
+from .providers import NETWORKS, SIGN_INS, ProviderError, tiktok
+from .store import OWNER_ID, Store
 
 STATE_TTL = 600  # seconds a sign-in attempt stays valid
+INVITE_TTL = 14 * 86400
+RESET_TTL = 86400
+MIN_PASSWORD = 10
 
 
 def create_app(config=None, http=None):
@@ -39,10 +46,29 @@ def create_app(config=None, http=None):
     def login_required(view):
         @wraps(view)
         def wrapped(*args, **kwargs):
-            if not session.get("admin"):
+            if g.account is None:
                 return redirect(url_for("login"))
             return view(*args, **kwargs)
         return wrapped
+
+    def owner_required(view):
+        @wraps(view)
+        def wrapped(*args, **kwargs):
+            if g.account is None:
+                return redirect(url_for("owner_login"))
+            if not g.is_owner:
+                abort(404)
+            return view(*args, **kwargs)
+        return wrapped
+
+    def sign_in(account):
+        session.clear()
+        session["account"], session["version"] = account["id"], account["version"]
+        session.permanent = True
+
+    def may_connect(name):
+        """Customers only get networks the owner has opened to them."""
+        return g.is_owner or name in cfg.customer_networks
 
     def csrf_token():
         if "csrf" not in session:
@@ -51,9 +77,23 @@ def create_app(config=None, http=None):
 
     app.jinja_env.globals["csrf_token"] = csrf_token
 
+    app.jinja_env.globals["contact_email"] = cfg.contact_email
+
+    @app.before_request
+    def load_account():
+        """Read the account fresh each time, so deletion or a reset signs it out at once."""
+        account = store.get_account(session["account"]) if "account" in session else None
+        if account and account["version"] != session.get("version"):
+            account = None
+        g.account = account
+        g.is_owner = bool(account) and account["id"] == OWNER_ID
+
     @app.before_request
     def check_csrf():
         if request.method == "POST":
+            if request.endpoint == "tiktok_draft" and g.account:
+                # Set before the form is read. Only a signed-in account may send a large body.
+                request.max_content_length = tiktok.MAX_VIDEO_BYTES + 64 * 1024
             sent = request.form.get("csrf", "")
             if not hmac.compare_digest(sent, session.get("csrf", "")) or not sent:
                 abort(400, "This form expired. Go back, reload the page and try again.")
@@ -74,55 +114,183 @@ def create_app(config=None, http=None):
         network = NETWORKS.get(provider)
         if network is None:
             abort(404)
-        conn = store.get_connection(provider, account_id)
+        conn = store.get_connection(g.account["id"], provider, account_id)
         if conn is None:
             abort(404)
         fresh = network.refresh(cfg, conn, session=http)
         if fresh:
             secrets_, expires_at = fresh
-            store.save_connection(provider, account_id, conn["account_name"], secrets_, expires_at)
+            store.save_connection(g.account["id"], provider, account_id, conn["account_name"], secrets_, expires_at)
             conn["secrets"], conn["expires_at"] = secrets_, expires_at
         return network, conn
 
-    # ---- admin sign-in -------------------------------------------------
-    failures = {"count": 0, "until": 0.0}
+    # ---- public pages ---------------------------------------------------
+    @app.get("/")
+    def landing():
+        return render_template("landing.html")
+
+    @app.get("/privacy")
+    def privacy():
+        return render_template("privacy.html")
+
+    @app.get("/terms")
+    def terms():
+        return render_template("terms.html")
+
+    # ---- sign-in --------------------------------------------------------
+    failures = {}  # who is signing in -> (wrong tries, locked until)
+    # Checked when an email is unknown, so the answer takes as long either way.
+    no_such_account = generate_password_hash(secrets.token_urlsafe(16))
+
+    def attempt(who, check):
+        """Run a password check, allowing five wrong tries before a minute's wait."""
+        now = time.time()
+        for key in [k for k, (_, at) in failures.items() if at < now - 600]:
+            del failures[key]
+        count, at = failures.get(who, (0, 0))
+        if count >= 5 and now < at + 60:
+            flash("Too many wrong passwords. Wait a minute and try again.")
+            return False
+        if check():
+            failures.pop(who, None)
+            return True
+        failures[who] = (1 if count >= 5 else count + 1, now)
+        flash("Wrong email or password." if who != "owner" else "Wrong password.")
+        return False
 
     @app.route("/login", methods=["GET", "POST"])
     def login():
         if request.method == "POST":
-            if time.time() < failures["until"]:
-                flash("Too many wrong passwords. Wait a minute and try again.")
-            elif hmac.compare_digest(request.form.get("password", "").encode(),
-                                     cfg.admin_password.encode()):
-                failures.update(count=0, until=0.0)
-                session.clear()
-                session["admin"] = True
-                session.permanent = True
+            email = request.form.get("email", "").strip().lower()[:254]
+            account = store.find_account(email) if email else None
+            saved = (account or {}).get("password_hash")
+            if attempt(email, lambda: check_password_hash(
+                    saved or no_such_account, request.form.get("password", "")) and bool(saved)):
+                sign_in(account)
                 return redirect(url_for("home"))
-            else:
-                failures["count"] += 1
-                if failures["count"] >= 5:
-                    failures.update(count=0, until=time.time() + 60)
-                flash("Wrong password.")
-        return render_template("login.html")
+        return render_template("login.html", owner=False)
+
+    @app.route("/owner", methods=["GET", "POST"])
+    def owner_login():
+        if request.method == "POST":
+            if attempt("owner", lambda: hmac.compare_digest(
+                    request.form.get("password", "").encode(), cfg.admin_password.encode())):
+                sign_in(store.get_account(OWNER_ID))
+                return redirect(url_for("home"))
+        return render_template("login.html", owner=True)
 
     @app.post("/logout")
     def logout():
         session.clear()
-        return redirect(url_for("login"))
+        return redirect(url_for("landing"))
+
+    def password_problem():
+        password = request.form.get("password", "")
+        if len(password) < MIN_PASSWORD:
+            return f"Use a password of at least {MIN_PASSWORD} characters."
+        if password != request.form.get("again", ""):
+            return "The two passwords do not match."
+        return None
+
+    @app.route("/join/<token>", methods=["GET", "POST"])
+    def join(token):
+        if not store.link_is_good("invite", token):
+            return render_template("dead_link.html"), 404
+        problem = None
+        business = request.form.get("business", "").strip()
+        email = request.form.get("email", "").strip().lower()
+        if request.method == "POST":
+            if not business or len(business) > 100:
+                problem = "Give your business name, up to 100 characters."
+            elif len(email) > 254 or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+                problem = "Give a valid email address."
+            elif request.form.get("agree") != "yes":
+                problem = "Please read and accept the terms and privacy policy."
+            else:
+                problem = password_problem()
+            if not problem:
+                try:
+                    account = store.create_account(token, email, business,
+                                                   generate_password_hash(request.form["password"]))
+                except sqlite3.IntegrityError:
+                    problem = "That email already has an account. Sign in instead."
+                else:
+                    if account is None:
+                        return render_template("dead_link.html"), 404
+                    sign_in(store.get_account(account))
+                    flash(f"Welcome, {business}. Connect an account to start.")
+                    return redirect(url_for("home"))
+        return render_template("join.html", problem=problem, business=business, email=email,
+                               min_password=MIN_PASSWORD)
+
+    @app.route("/reset/<token>", methods=["GET", "POST"])
+    def reset(token):
+        if not store.link_is_good("reset", token):
+            return render_template("dead_link.html"), 404
+        problem = None
+        if request.method == "POST":
+            problem = password_problem()
+            if not problem:
+                if not store.reset_password(token, generate_password_hash(request.form["password"])):
+                    return render_template("dead_link.html"), 404
+                session.clear()
+                flash("Password changed. Sign in with the new one.")
+                return redirect(url_for("login"))
+        return render_template("reset.html", problem=problem, min_password=MIN_PASSWORD)
+
+    # ---- leaving ---------------------------------------------------------
+    @app.route("/account/delete", methods=["GET", "POST"])
+    @login_required
+    def delete_account():
+        if g.is_owner:
+            abort(404)
+        if request.method == "POST":
+            saved = g.account["password_hash"]
+            if attempt(g.account["email"], lambda: check_password_hash(
+                    saved, request.form.get("password", ""))):
+                store.delete_account(g.account["id"])
+                session.clear()
+                flash("Your account and everything stored with it are deleted.")
+                return redirect(url_for("landing"))
+        return render_template("delete_account.html")
+
+    # ---- the owner's customer list ---------------------------------------
+    @app.get("/customers")
+    @owner_required
+    def customers():
+        return render_template("customers.html", customers=store.list_customers(), link=None)
+
+    @app.post("/customers/invite")
+    @owner_required
+    def invite():
+        token = store.create_link("invite", INVITE_TTL)
+        return render_template("customers.html", customers=store.list_customers(),
+                               link=f"{cfg.base_url}{url_for('join', token=token)}",
+                               note="Invite link. It works once, for 14 days.")
+
+    @app.post("/customers/<int:account>/reset")
+    @owner_required
+    def reset_link(account):
+        customer = store.get_account(account)
+        if customer is None or account == OWNER_ID:
+            abort(404)
+        token = store.create_link("reset", RESET_TTL, reset_account=account)
+        return render_template("customers.html", customers=store.list_customers(),
+                               link=f"{cfg.base_url}{url_for('reset', token=token)}",
+                               note=f"New password link for {customer['business']}. It works once, for 24 hours.")
 
     # ---- home ----------------------------------------------------------
-    @app.get("/")
+    @app.get("/hub")
     @login_required
     def home():
         sign_ins = [{
             "name": name, "label": module.LABEL, "configured": module.configured(cfg),
             "callback": cfg.callback_url(name),
-        } for name, module in SIGN_INS.items()]
-        connections = store.list_connections()
+        } for name, module in SIGN_INS.items() if may_connect(name)]
+        connections = store.list_connections(g.account["id"])
         for conn in connections:
             conn["label"] = NETWORKS[conn["provider"]].LABEL
-        posts = store.list_posts()
+        posts = store.list_posts(g.account["id"])
         for post in posts:
             post["label"] = NETWORKS[post["provider"]].LABEL
         return render_template("home.html", sign_ins=sign_ins, connections=connections,
@@ -133,7 +301,7 @@ def create_app(config=None, http=None):
     @login_required
     def connect(name):
         module = SIGN_INS.get(name)
-        if module is None:
+        if module is None or not may_connect(name):
             abort(404)
         if not module.configured(cfg):
             flash(f"{module.LABEL} has no app keys on the server yet.")
@@ -152,7 +320,7 @@ def create_app(config=None, http=None):
     def callback(name):
         module = SIGN_INS.get(name)
         pending = session.pop("oauth", None)
-        if module is None:
+        if module is None or not may_connect(name):
             abort(404)
         if (not pending or pending["name"] != name
                 or time.time() - pending["at"] > STATE_TTL
@@ -168,8 +336,8 @@ def create_app(config=None, http=None):
             flash(str(exc))
             return redirect(url_for("home"))
         for conn in connections:
-            store.save_connection(conn["provider"], conn["account_id"], conn["account_name"],
-                                  conn["secrets"], conn["expires_at"])
+            store.save_connection(g.account["id"], conn["provider"], conn["account_id"],
+                                  conn["account_name"], conn["secrets"], conn["expires_at"])
         names = ", ".join(c["account_name"] for c in connections)
         flash(f"Connected: {names}.")
         return redirect(url_for("home"))
@@ -177,7 +345,7 @@ def create_app(config=None, http=None):
     @app.post("/disconnect/<provider>/<account_id>")
     @login_required
     def disconnect(provider, account_id):
-        store.delete_connection(provider, account_id)
+        store.delete_connection(g.account["id"], provider, account_id)
         flash("Removed from the hub. To fully revoke access, also remove the app in that network's settings.")
         return redirect(url_for("home"))
 
@@ -185,8 +353,10 @@ def create_app(config=None, http=None):
     @app.route("/post/<provider>/<account_id>", methods=["GET", "POST"])
     @login_required
     def compose(provider, account_id):
+        if provider == tiktok.NAME:
+            return redirect(url_for("tiktok_draft", account_id=account_id))
         network = NETWORKS.get(provider)
-        conn = store.get_connection(provider, account_id) if network else None
+        conn = store.get_connection(g.account["id"], provider, account_id) if network else None
         if conn is None:
             abort(404)
         text = request.form.get("text", "").strip()
@@ -211,7 +381,7 @@ def create_app(config=None, http=None):
                 except ProviderError as exc:
                     problem, step = str(exc), "write"
                 else:
-                    store.record_post(provider, account_id, remote_id, text)
+                    store.record_post(g.account["id"], provider, account_id, remote_id, text)
                     flash(f"Published to {network.LABEL} as {conn['account_name']}.")
                     return redirect(url_for("home"))
             else:
@@ -220,15 +390,64 @@ def create_app(config=None, http=None):
                                image_url=image_url, step=step, problem=problem,
                                provider=provider)
 
+    # ---- TikTok: send a video to the account's drafts -------------------
+    @app.route("/tiktok/<account_id>", methods=["GET", "POST"])
+    @login_required
+    def tiktok_draft(account_id):
+        conn = store.get_connection(g.account["id"], tiktok.NAME, account_id)
+        if conn is None:
+            abort(404)
+        problem = None
+        if request.method == "POST":
+            video = request.files.get("video")
+            name = video.filename if video else ""
+            content_type = tiktok.VIDEO_TYPES.get(os.path.splitext(name)[1].lower())
+            size = video.stream.seek(0, os.SEEK_END) if video else 0
+            if not name:
+                problem = "Choose a video first."
+            elif content_type is None:
+                problem = "TikTok takes MP4, MOV or WebM videos."
+            elif not size:
+                problem = "That file is empty."
+            elif size > tiktok.MAX_VIDEO_BYTES:
+                problem = f"The hub can send videos up to {tiktok.MAX_VIDEO_MB} MB."
+            else:
+                video.stream.seek(0)
+                try:
+                    _, conn = load_connection(tiktok.NAME, account_id)
+                    publish_id = tiktok.send_draft(cfg, conn, video.stream, size, content_type,
+                                                   session=http)
+                except ProviderError as exc:
+                    problem = str(exc)
+                else:
+                    store.record_post(g.account["id"], tiktok.NAME, account_id, publish_id, f"Video draft: {name}")
+                    flash("Sent to TikTok. Look for a notification in your TikTok inbox to finish and post it.")
+                    return redirect(url_for("home"))
+        return render_template("tiktok.html", conn=conn, problem=problem,
+                               max_mb=tiktok.MAX_VIDEO_MB)
+
+    @app.get("/tiktok/<account_id>/status")
+    @login_required
+    def tiktok_status(account_id):
+        publish_id = request.args.get("post", "")
+        if not publish_id:
+            abort(404)
+        try:
+            _, conn = load_connection(tiktok.NAME, account_id)
+            flash(tiktok.draft_status(cfg, conn, publish_id, session=http))
+        except ProviderError as exc:
+            flash(str(exc))
+        return redirect(url_for("home"))
+
     # ---- read replies --------------------------------------------------
     @app.get("/replies/<provider>/<account_id>")
     @login_required
     def replies(provider, account_id):
         remote_id = request.args.get("post", "")
-        if provider != "x" and not remote_id:
+        if provider == tiktok.NAME or (provider != "x" and not remote_id):
             abort(404)
         network = NETWORKS.get(provider)
-        conn = store.get_connection(provider, account_id) if network else None
+        conn = store.get_connection(g.account["id"], provider, account_id) if network else None
         if conn is None:
             abort(404)
         problem, items = None, []

@@ -44,6 +44,7 @@ def cfg(tmp_path):
         x_client_id="xid", x_client_secret="xsecret",
         threads_app_id="tid", threads_app_secret="tsecret",
         meta_app_id="mid", meta_app_secret="msecret", meta_graph_version="v27.0",
+        tiktok_client_key="kid", tiktok_client_secret="ksecret",
     )
 
 
@@ -71,7 +72,7 @@ def csrf_of(client, path="/login"):
 
 @pytest.fixture
 def signed_in(client):
-    token = csrf_of(client)
-    response = client.post("/login", data={"csrf": token, "password": "correct horse"})
+    token = csrf_of(client, "/owner")
+    response = client.post("/owner", data={"csrf": token, "password": "correct horse"})
     assert response.status_code == 302
     return client

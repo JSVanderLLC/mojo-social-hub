@@ -15,7 +15,7 @@ from tests.conftest import csrf_of
 
 def start_sign_in(client, name):
     """Press Connect and return the state the hub sent to the network."""
-    response = client.post(f"/connect/{name}", data={"csrf": csrf_of(client, "/")})
+    response = client.post(f"/connect/{name}", data={"csrf": csrf_of(client, "/hub")})
     # A page, not a redirect: form-action 'self' would block a redirect after a form post.
     assert response.status_code == 200
     html = response.get_data(as_text=True)
@@ -38,23 +38,23 @@ def test_refuses_to_start_without_secrets(tmp_path):
         create_app(Config.from_env({"HUB_SECRET_KEY": "a", "HUB_ADMIN_PASSWORD": "b"}))
 
 
-@pytest.mark.parametrize("path", ["/", "/post/x/42", "/replies/x/42", "/callback/x?code=1&state=2"])
+@pytest.mark.parametrize("path", ["/hub", "/post/x/42", "/replies/x/42", "/callback/x?code=1&state=2"])
 def test_pages_need_sign_in(client, path):
     response = client.get(path)
     assert response.status_code == 302 and response.headers["Location"].endswith("/login")
 
 
 def test_wrong_password_is_refused(client):
-    response = client.post("/login", data={"csrf": csrf_of(client), "password": "nope"})
+    response = client.post("/owner", data={"csrf": csrf_of(client, "/owner"), "password": "nope"})
     assert b"Wrong password" in response.data
-    assert client.get("/").status_code == 302
+    assert client.get("/hub").status_code == 302
 
 
 def test_five_wrong_passwords_lock_sign_in(client):
-    token = csrf_of(client)
+    token = csrf_of(client, "/owner")
     for _ in range(5):
-        client.post("/login", data={"csrf": token, "password": "nope"})
-    response = client.post("/login", data={"csrf": token, "password": "correct horse"})
+        client.post("/owner", data={"csrf": token, "password": "nope"})
+    response = client.post("/owner", data={"csrf": token, "password": "correct horse"})
     assert b"Too many wrong passwords" in response.data
 
 
@@ -72,8 +72,8 @@ def test_security_headers(client):
 def test_sign_in_survives_another_apps_session_cookie(client):
     """A sibling site's domain-wide "session" cookie must not break the hub."""
     client.set_cookie("session", "someone-elses-cookie", domain="localhost")
-    token = csrf_of(client)
-    response = client.post("/login", data={"csrf": token, "password": "correct horse"})
+    token = csrf_of(client, "/owner")
+    response = client.post("/owner", data={"csrf": token, "password": "correct horse"})
     assert response.status_code == 302
     assert any(h.startswith("hub_session=") for h in response.headers.getlist("Set-Cookie"))
 
@@ -94,7 +94,7 @@ def test_x_sign_in_uses_pkce_and_stores_account(signed_in, http, app):
     token_call = http.find("/2/oauth2/token")[0]
     assert token_call["auth"] == ("xid", "xsecret")
     assert x.challenge(token_call["data"]["code_verifier"]) == query["code_challenge"][0]
-    conn = app.extensions["hub_store"].get_connection("x", "42")
+    conn = app.extensions["hub_store"].get_connection(1, "x", "42")
     assert conn["account_name"] == "@jex" and conn["secrets"]["access_token"] == "x-access"
 
 
@@ -102,7 +102,7 @@ def test_callback_with_wrong_state_stores_nothing(signed_in, http, app):
     start_sign_in(signed_in, "x")
     response = signed_in.get("/callback/x?code=abc&state=forged", follow_redirects=True)
     assert b"could not be matched" in response.data
-    assert http.calls == [] and app.extensions["hub_store"].list_connections() == []
+    assert http.calls == [] and app.extensions["hub_store"].list_connections(1) == []
 
 
 def test_callback_state_cannot_be_replayed(signed_in, http):
@@ -122,7 +122,7 @@ def test_tokens_are_encrypted_on_disk(signed_in, http, cfg):
 
 def test_tokens_never_appear_on_pages(signed_in, http):
     connect_x(signed_in, http)
-    for path in ["/", "/post/x/42"]:
+    for path in ["/hub", "/post/x/42"]:
         html = signed_in.get(path).get_data(as_text=True)
         assert "x-access" not in html and "x-refresh" not in html and "xsecret" not in html
 
@@ -140,7 +140,7 @@ def test_post_is_only_published_after_review(signed_in, http, app):
     sent = http.find("/2/tweets")
     assert len(sent) == 1 and sent[0]["json"] == {"text": "Hello from Jex"}
     assert sent[0]["headers"]["Authorization"] == "Bearer x-access"
-    assert app.extensions["hub_store"].list_posts()[0]["remote_id"] == "999"
+    assert app.extensions["hub_store"].list_posts(1)[0]["remote_id"] == "999"
 
 
 def test_too_long_post_is_not_sent(signed_in, http):
@@ -153,15 +153,15 @@ def test_too_long_post_is_not_sent(signed_in, http):
 def test_expired_x_token_is_renewed_before_posting(signed_in, http, app):
     connect_x(signed_in, http)
     store = app.extensions["hub_store"]
-    old = store.get_connection("x", "42")
-    store.save_connection("x", "42", "@jex", old["secrets"], int(time.time()) - 5)
+    old = store.get_connection(1, "x", "42")
+    store.save_connection(1, "x", "42", "@jex", old["secrets"], int(time.time()) - 5)
     http.on("POST", "/2/oauth2/token", {"access_token": "x-new", "refresh_token": "x-refresh-2", "expires_in": 7200})
     http.on("POST", "/2/tweets", {"data": {"id": "1"}})
     token = csrf_of(signed_in, "/post/x/42")
     signed_in.post("/post/x/42", data={"csrf": token, "step": "publish", "text": "hi"})
     assert http.find("/2/oauth2/token")[-1]["data"] == {"grant_type": "refresh_token", "refresh_token": "x-refresh"}
     assert http.find("/2/tweets")[0]["headers"]["Authorization"] == "Bearer x-new"
-    assert store.get_connection("x", "42")["secrets"]["refresh_token"] == "x-refresh-2"
+    assert store.get_connection(1, "x", "42")["secrets"]["refresh_token"] == "x-refresh-2"
 
 
 def test_x_mentions_are_listed_and_escaped(signed_in, http):
@@ -200,7 +200,7 @@ def test_threads_sign_in_swaps_for_long_lived_token(signed_in, http, app):
     exchange = http.find("graph.threads.com/access_token")[0]
     assert exchange["params"]["grant_type"] == "th_exchange_token"
     assert exchange["params"]["access_token"] == "t-short"
-    conn = app.extensions["hub_store"].get_connection("threads", "77")
+    conn = app.extensions["hub_store"].get_connection(1, "threads", "77")
     assert conn["secrets"] == {"access_token": "t-long"} and conn["account_name"] == "@jexthreads"
 
 
@@ -242,7 +242,7 @@ PAGE = {"id": "500", "name": "Jex", "access_token": "page-token",
 
 def test_meta_sign_in_yields_page_and_instagram(signed_in, http, app):
     connect_meta(signed_in, http, [PAGE])
-    found = {(c["provider"], c["account_name"]) for c in app.extensions["hub_store"].list_connections()}
+    found = {(c["provider"], c["account_name"]) for c in app.extensions["hub_store"].list_connections(1)}
     assert found == {("facebook", "Jex"), ("instagram", "@businesswithjex")}
     assert http.find("/oauth/access_token")[1]["params"]["grant_type"] == "fb_exchange_token"
 
@@ -250,7 +250,7 @@ def test_meta_sign_in_yields_page_and_instagram(signed_in, http, app):
 def test_meta_sign_in_with_no_pages_explains(signed_in, http, app):
     response = connect_meta(signed_in, http, [])
     assert b"returned no Facebook Pages" in response.data
-    assert app.extensions["hub_store"].list_connections() == []
+    assert app.extensions["hub_store"].list_connections(1) == []
 
 
 def test_instagram_needs_picture_and_publishes_in_two_steps(signed_in, http):
@@ -279,8 +279,8 @@ def test_facebook_post_and_comments(signed_in, http):
 
 def test_disconnect_removes_stored_tokens(signed_in, http, app):
     connect_x(signed_in, http)
-    signed_in.post("/disconnect/x/42", data={"csrf": csrf_of(signed_in, "/")})
-    assert app.extensions["hub_store"].get_connection("x", "42") is None
+    signed_in.post("/disconnect/x/42", data={"csrf": csrf_of(signed_in, "/hub")})
+    assert app.extensions["hub_store"].get_connection(1, "x", "42") is None
 
 
 def test_error_text_comes_from_the_response_not_the_request(http):
