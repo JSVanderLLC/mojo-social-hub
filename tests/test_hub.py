@@ -63,6 +63,15 @@ def test_security_headers(client):
     assert "default-src 'none'" in headers["Content-Security-Policy"]
 
 
+def test_sign_in_survives_another_apps_session_cookie(client):
+    """A sibling site's domain-wide "session" cookie must not break the hub."""
+    client.set_cookie("session", "someone-elses-cookie", domain="localhost")
+    token = csrf_of(client)
+    response = client.post("/login", data={"csrf": token, "password": "correct horse"})
+    assert response.status_code == 302
+    assert any(h.startswith("hub_session=") for h in response.headers.getlist("Set-Cookie"))
+
+
 # ---- X ------------------------------------------------------------------
 
 def test_x_sign_in_uses_pkce_and_stores_account(signed_in, http, app):
