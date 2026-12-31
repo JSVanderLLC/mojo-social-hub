@@ -6,7 +6,13 @@ network really gives before the library, composer and calendar are built on top.
 
 ## What it does
 
-- One admin password protects every page.
+- The public home page, privacy policy and terms are open to everyone.
+- The owner signs in at `/owner` with the server's admin password. Other
+  businesses sign in at `/login`. Each sees only its own accounts and posts.
+- The owner creates one-time invite and new-password links under **Customers**.
+- Customers can connect only the networks in `HUB_CUSTOMER_NETWORKS`, TikTok by
+  default. X bills every post to the owner's credit, and Threads and Meta need
+  Meta's App Review before other businesses can connect.
 - **Connect** sends you to the network to approve access, then stores the
   access token encrypted in a local database. Tokens are never shown on a page
   and never written to logs.
@@ -70,5 +76,5 @@ be read and every account has to be connected again.
     hub/app.py            pages and the sign-in flow
     hub/store.py          database and token encryption
     hub/providers/        one module per network
-    tests/                41 tests against stand-in networks
+    tests/                59 tests against stand-in networks
     deploy/               systemd unit and nginx site

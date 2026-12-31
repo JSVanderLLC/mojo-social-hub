@@ -7,9 +7,9 @@
     <strong>{{ item.label }}</strong>
     {% if item.configured %}
     <form method="post" action="{{ url_for('connect', name=item.name) }}"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><button class="primary">Connect</button></form>
-    {% else %}<span class="muted">App keys not on the server yet</span>{% endif %}
+    {% else %}<span class="muted">{{ "App keys not on the server yet" if g.is_owner else "Not available yet" }}</span>{% endif %}
   </div>
-  <div class="muted">Callback address to register with the network: <code>{{ item.callback }}</code></div>
+  {% if g.is_owner %}<div class="muted">Callback address to register with the network: <code>{{ item.callback }}</code></div>{% endif %}
 </div>
 {% endfor %}
 
@@ -39,4 +39,5 @@
   <blockquote>{{ post.text }}</blockquote>
 </div>
 {% else %}<p class="muted">No posts yet.</p>{% endfor %}
+{% if not g.is_owner %}<p><a class="muted" href="{{ url_for('delete_account') }}">Delete my account</a></p>{% endif %}
 {% endblock %}

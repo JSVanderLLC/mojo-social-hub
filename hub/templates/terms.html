@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% set public = True %}
+{% block title %}Terms of Service - Mojo Social Hub{% endblock %}
+{% block body %}
+<h2>Terms of Service</h2>
+<p class="muted">Last updated December 31, 2026</p>
+<p>These terms are between you and Mojo Systems LLC, which runs Mojo Social Hub ("the hub"). By creating an account you accept them.</p>
+<h2>Using the hub</h2>
+<ul>
+<li>You must be at least 18 and allowed to act for the business you sign up.</li>
+<li>Connect only accounts you own or are allowed to manage.</li>
+<li>Keep your password private. You are responsible for what is done with your account.</li>
+</ul>
+<h2>Your content</h2>
+<p>Your posts and videos stay yours. You allow us to handle them only as needed to send them where you choose. You confirm that you have the rights to them, including any music and any people shown.</p>
+<h2>What is not allowed</h2>
+<p>Do not use the hub for anything illegal, for spam, to mislead people, to infringe anyone's rights, or to break into or overload the hub.</p>
+<h2>Other networks</h2>
+<p>Each network you connect has its own rules, which you must follow, including the <a href="https://www.tiktok.com/legal/terms-of-service">TikTok Terms of Service</a>. A network may refuse a post or change what the hub can do. The hub is not made or endorsed by TikTok or any other network.</p>
+<h2>Ending your account</h2>
+<p>You can delete your account at any time. We may suspend or close an account that breaks these terms or puts the hub at risk.</p>
+<h2>Our responsibility</h2>
+<p>The hub is provided as it is, without a promise that it will always be available or free of errors. As far as the law allows, Mojo Systems LLC is not liable for indirect losses, such as lost profits, from using the hub. Nothing here limits rights the law does not allow us to limit.</p>
+<h2>Changes and questions</h2>
+<p>If these terms change, we will update this page and its date. Using the hub after a change means you accept it.{% if contact_email %} Questions: <a href="mailto:{{ contact_email }}">{{ contact_email }}</a>.{% endif %}</p>
+{% endblock %}

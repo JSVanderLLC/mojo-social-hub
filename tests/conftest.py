@@ -72,7 +72,7 @@ def csrf_of(client, path="/login"):
 
 @pytest.fixture
 def signed_in(client):
-    token = csrf_of(client)
-    response = client.post("/login", data={"csrf": token, "password": "correct horse"})
+    token = csrf_of(client, "/owner")
+    response = client.post("/owner", data={"csrf": token, "password": "correct horse"})
     assert response.status_code == 302
     return client

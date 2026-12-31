@@ -1,0 +1,5 @@
+{% extends "base.html" %}
+{% block body %}
+<h2>This link no longer works</h2>
+<p>It was already used or has expired. Ask for a new one{% if contact_email %} at <a href="mailto:{{ contact_email }}">{{ contact_email }}</a>{% endif %}.</p>
+{% endblock %}

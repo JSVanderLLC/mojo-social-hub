@@ -38,7 +38,7 @@ def test_sign_in_asks_only_for_name_and_uploads(signed_in, http, app):
     assert location.startswith("https://www.tiktok.com/v2/auth/authorize/?")
     assert query["client_key"] == ["kid"] and query["scope"] == ["user.info.basic,video.upload"]
     assert query["redirect_uri"] == ["https://hub.example.test/callback/tiktok"]
-    conn = app.extensions["hub_store"].get_connection("tiktok", "o1")
+    conn = app.extensions["hub_store"].get_connection(1, "tiktok", "o1")
     assert conn["account_name"] == "Jex"
     assert conn["secrets"] == {"access_token": "k-access", "refresh_token": "k-refresh"}
 
@@ -46,7 +46,7 @@ def test_sign_in_asks_only_for_name_and_uploads(signed_in, http, app):
 def test_sign_in_without_upload_permission_is_refused(signed_in, http, app):
     _, _, page = connect(signed_in, http, {**TOKEN, "scope": "user.info.basic"})
     assert b"leave the upload permission on" in page.data
-    assert app.extensions["hub_store"].list_connections() == []
+    assert app.extensions["hub_store"].list_connections(1) == []
 
 
 def test_video_goes_to_the_inbox_as_one_piece(signed_in, http, app):
@@ -59,7 +59,7 @@ def test_video_goes_to_the_inbox_as_one_piece(signed_in, http, app):
     put = http.find("upload.example.test")[0]
     assert put["headers"] == {"Content-Type": "video/mp4", "Content-Length": "11",
                               "Content-Range": "bytes 0-10/11"}
-    assert app.extensions["hub_store"].list_posts()[0]["remote_id"] == "v_inbox~1"
+    assert app.extensions["hub_store"].list_posts(1)[0]["remote_id"] == "v_inbox~1"
 
 
 def test_larger_video_than_the_normal_form_limit_is_accepted(signed_in, http):
@@ -87,7 +87,7 @@ def test_refusal_is_shown_and_not_recorded(signed_in, http, app):
     http.on("POST", "/inbox/video/init/", {"data": {}, "error": {
         "code": "spam_risk_too_many_pending_share", "message": "Too many pending drafts"}}, status=403)
     assert b"Too many pending drafts" in send(signed_in).data
-    assert app.extensions["hub_store"].list_posts() == []
+    assert app.extensions["hub_store"].list_posts(1) == []
 
 
 @pytest.mark.parametrize("data,words", [
