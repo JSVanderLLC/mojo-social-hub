@@ -1,0 +1,65 @@
+# Mojo Social Hub
+
+First version: connect the Jex accounts on X, Threads, Facebook and Instagram,
+send a test post to each, and read the replies. It proves how much access each
+network really gives before the library, composer and calendar are built on top.
+
+## What it does
+
+- One admin password protects every page.
+- **Connect** sends you to the network to approve access, then stores the
+  access token encrypted in a local database. Tokens are never shown on a page
+  and never written to logs.
+- **Test post** has two steps. You write, the hub shows exactly what will be
+  published, and only "Publish now" sends it.
+- **Read replies** lists replies or comments on a post sent from the hub. On X
+  it lists recent mentions, which X bills at a fraction of a cent each.
+
+One Meta sign-in connects every Facebook Page you tick and the Instagram
+professional account linked to each Page.
+
+## Not in this version
+
+- Pictures are given as a public web address. Uploading from the asset library
+  and serving pictures from the hub comes with the composer.
+- No scheduling, no calendar, no replying from the hub yet.
+- The database is a single SQLite file, which is enough for one business. It
+  moves to Postgres when the hub serves more than one.
+
+## Run it locally
+
+    python3 -m venv venv && venv/bin/pip install -r requirements-dev.txt
+    cp .env.example .env      # fill in the three HUB_ secrets
+    set -a && . ./.env && set +a
+    HUB_BASE_URL=http://127.0.0.1:5010 venv/bin/flask --app wsgi run --port 5010
+    venv/bin/python -m pytest
+
+The tests never contact a real network. Real sign-in needs the public address,
+because each network only sends people back to an address registered with it.
+
+## Put it on the second server
+
+1. DNS: add an A record for `hub.mojosystems.io` pointing at the second server.
+2. Clone this repository to `/srv/social-hub`, create `venv`,
+   install `requirements.txt`.
+3. Copy `.env.example` to `.env`, `chmod 600 .env`, and fill it in.
+4. Install `deploy/social-hub.service` and `deploy/nginx-hub.conf`, then run
+   Certbot for the address.
+5. Register these callback addresses with the networks:
+   - X app, User authentication settings, type "Web app":
+     `https://hub.mojosystems.io/callback/x`
+   - Meta app, Threads use case, redirect URLs:
+     `https://hub.mojosystems.io/callback/threads`
+   - Meta app, Facebook Login for Business, valid OAuth redirect URIs:
+     `https://hub.mojosystems.io/callback/meta`
+
+Keep `HUB_TOKEN_KEY` safe. If it is lost or changed, the stored tokens cannot
+be read and every account has to be connected again.
+
+## Layout
+
+    hub/app.py            pages and the sign-in flow
+    hub/store.py          database and token encryption
+    hub/providers/        one module per network
+    tests/                28 tests against stand-in networks
+    deploy/               systemd unit and nginx site

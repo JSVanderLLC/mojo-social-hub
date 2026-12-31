@@ -1,0 +1,17 @@
+# Copy to /etc/systemd/system/social-hub.service on the second server.
+# Adjust User and paths to match where the repository is cloned.
+[Unit]
+Description=Mojo Social Hub
+After=network.target
+
+[Service]
+User=www-data
+WorkingDirectory=/srv/social-hub
+EnvironmentFile=/srv/social-hub/.env
+ExecStart=/srv/social-hub/venv/bin/gunicorn --workers 1 --threads 4 --timeout 90 --bind 127.0.0.1:5010 wsgi:app
+Restart=on-failure
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

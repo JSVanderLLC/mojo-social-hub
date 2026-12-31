@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>{% block title %}Mojo Social Hub{% endblock %}</title>
+<style>
+  :root { color-scheme: light dark; --line: #8884; --muted: #888; --accent: #2f6fed; }
+  body { font: 16px/1.5 system-ui, sans-serif; max-width: 46rem; margin: 0 auto; padding: 1.25rem; }
+  header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.5rem; }
+  h1 { font-size: 1.25rem; margin: 0; } h2 { font-size: 1.05rem; margin: 2rem 0 .5rem; }
+  .card { border: 1px solid var(--line); border-radius: 10px; padding: .9rem 1rem; margin: .6rem 0; }
+  .row { display: flex; gap: .6rem; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+  .muted { color: var(--muted); font-size: .9rem; } .flash { border-left: 4px solid var(--accent); padding: .5rem .8rem; margin: .6rem 0; background: #8881; }
+  .problem { border-left-color: #c33; }
+  button, .button { font: inherit; padding: .45rem .9rem; border-radius: 8px; border: 1px solid var(--line); background: transparent; color: inherit; cursor: pointer; text-decoration: none; display: inline-block; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  textarea, input[type=password], input[type=url] { font: inherit; width: 100%; box-sizing: border-box; padding: .6rem; border-radius: 8px; border: 1px solid var(--line); background: transparent; color: inherit; }
+  blockquote { margin: .6rem 0; padding: .6rem .9rem; border-left: 4px solid var(--line); white-space: pre-wrap; overflow-wrap: anywhere; }
+  code { font-size: .85rem; overflow-wrap: anywhere; } form { margin: 0; }
+</style>
+</head>
+<body>
+<header>
+  <h1><a href="{{ url_for('home') }}" style="color:inherit;text-decoration:none">Mojo Social Hub</a></h1>
+  {% if session.get('admin') %}
+  <form method="post" action="{{ url_for('logout') }}"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><button>Sign out</button></form>
+  {% endif %}
+</header>
+{% for message in get_flashed_messages() %}<div class="flash">{{ message }}</div>{% endfor %}
+{% block body %}{% endblock %}
+</body>
+</html>

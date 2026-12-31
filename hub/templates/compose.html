@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block body %}
+<h2>Test post to {{ network.LABEL }} as {{ conn.account_name }}</h2>
+{% if problem %}<div class="flash problem">{{ problem }}</div>{% endif %}
+{% if step == 'review' %}
+<p>This is exactly what will be published. Nothing has been sent yet.</p>
+<blockquote>{{ text }}</blockquote>
+{% if image_url %}<p class="muted">Picture: <code>{{ image_url }}</code></p>{% endif %}
+<div class="row" style="justify-content:flex-start">
+  <form method="post">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <input type="hidden" name="text" value="{{ text }}">
+    <input type="hidden" name="image_url" value="{{ image_url }}">
+    <input type="hidden" name="step" value="publish">
+    <button class="primary">Publish now</button>
+  </form>
+  <form method="post">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <input type="hidden" name="text" value="{{ text }}">
+    <input type="hidden" name="image_url" value="{{ image_url }}">
+    <input type="hidden" name="step" value="edit">
+    <button>Edit</button>
+  </form>
+</div>
+{% else %}
+<form method="post">
+  <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+  <input type="hidden" name="step" value="review">
+  <p><textarea name="text" rows="6" maxlength="{{ network.MAX_CHARS }}" required>{{ text }}</textarea></p>
+  <p class="muted">Up to {{ network.MAX_CHARS }} characters.{% if provider == 'x' %} X charges about 1.5 cents for a post, and about 20 cents if it contains a link.{% endif %}</p>
+  {% if provider != 'x' %}
+  <p><label>Picture address ({{ 'required, JPEG' if provider == 'instagram' else 'optional' }})<input type="url" name="image_url" value="{{ image_url }}" placeholder="https://"></label></p>
+  {% endif %}
+  <button class="primary">Review</button>
+</form>
+{% endif %}
+{% endblock %}
