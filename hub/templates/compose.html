@@ -28,7 +28,7 @@
   <input type="hidden" name="step" value="review">
   <p><textarea name="text" rows="6" maxlength="{{ network.MAX_CHARS }}" required>{{ text }}</textarea></p>
   <p class="muted">Up to {{ network.MAX_CHARS }} characters.{% if provider == 'x' %} X charges about 1.5 cents for a post, and about 20 cents if it contains a link.{% endif %}</p>
-  {% if provider != 'x' %}
+  {% if not text_only %}
   <p><label>Picture address ({{ 'required, JPEG' if provider == 'instagram' else 'optional' }})<input type="url" name="image_url" value="{{ image_url }}" placeholder="https://"></label></p>
   {% endif %}
   <button class="primary">Review</button>

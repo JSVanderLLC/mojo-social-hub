@@ -8,11 +8,14 @@ class ProviderError(Exception):
     """A network refused a request. The message is safe to show to the admin."""
 
 
-def call(method, url, *, session=None, **kwargs):
+def call(method, url, *, session=None, id_header=None, **kwargs):
     """Make one HTTP call and return its JSON, or raise ProviderError.
 
     Error text comes from the network's own response body, never from the
     request, so tokens sent in parameters cannot leak into a message.
+
+    id_header names a response header that carries the new item's id, for
+    networks that answer with it there instead of in the body.
     """
     http = session or requests
     try:
@@ -28,6 +31,9 @@ def call(method, url, *, session=None, **kwargs):
         error = None
     if response.status_code >= 400 or error:
         raise ProviderError(f"{_host(url)} said: {_describe(data, response.status_code)}")
+    if id_header:
+        data = data if isinstance(data, dict) else {}
+        data.setdefault("id", (getattr(response, "headers", None) or {}).get(id_header))
     return data
 
 
@@ -40,7 +46,7 @@ def _describe(data, status):
         error = data.get("error")
         if isinstance(error, dict):
             return str(error.get("message") or error.get("error_user_msg") or error)[:300]
-        for key in ("error_description", "error_message", "detail", "title"):
+        for key in ("error_description", "error_message", "detail", "title", "message"):
             if data.get(key):
                 return str(data[key])[:300]
         if isinstance(error, str):

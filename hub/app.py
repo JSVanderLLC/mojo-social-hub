@@ -12,13 +12,15 @@ from flask import (Flask, abort, flash, g, redirect, render_template, request,
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from .config import Config
-from .providers import NETWORKS, SIGN_INS, ProviderError, tiktok
+from .providers import NETWORKS, SIGN_INS, ProviderError, linkedin, tiktok
 from .store import OWNER_ID, Store
 
 STATE_TTL = 600  # seconds a sign-in attempt stays valid
 INVITE_TTL = 14 * 86400
 RESET_TTL = 86400
 MIN_PASSWORD = 10
+TEXT_ONLY = ("x", linkedin.NAME)  # networks the hub cannot send a picture to yet
+NO_REPLIES = (tiktok.NAME, linkedin.NAME)  # networks whose replies the hub may not read
 
 
 def create_app(config=None, http=None):
@@ -360,7 +362,7 @@ def create_app(config=None, http=None):
         if conn is None:
             abort(404)
         text = request.form.get("text", "").strip()
-        image_url = request.form.get("image_url", "").strip()
+        image_url = "" if provider in TEXT_ONLY else request.form.get("image_url", "").strip()
         step = request.form.get("step", "write")
         problem = None
         if request.method == "POST":
@@ -388,7 +390,7 @@ def create_app(config=None, http=None):
                 step = "review"
         return render_template("compose.html", network=network, conn=conn, text=text,
                                image_url=image_url, step=step, problem=problem,
-                               provider=provider)
+                               provider=provider, text_only=provider in TEXT_ONLY)
 
     # ---- TikTok: send a video to the account's drafts -------------------
     @app.route("/tiktok/<account_id>", methods=["GET", "POST"])
@@ -444,7 +446,7 @@ def create_app(config=None, http=None):
     @login_required
     def replies(provider, account_id):
         remote_id = request.args.get("post", "")
-        if provider == tiktok.NAME or (provider != "x" and not remote_id):
+        if provider in NO_REPLIES or (provider != "x" and not remote_id):
             abort(404)
         network = NETWORKS.get(provider)
         conn = store.get_connection(g.account["id"], provider, account_id) if network else None
