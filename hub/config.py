@@ -19,6 +19,8 @@ class Config:
     meta_graph_version: str
     tiktok_client_key: str = ""
     tiktok_client_secret: str = ""
+    linkedin_client_id: str = ""
+    linkedin_client_secret: str = ""
     customer_networks: tuple = ("tiktok",)
     contact_email: str = ""
 
@@ -44,6 +46,8 @@ class Config:
             meta_graph_version=get("META_GRAPH_VERSION", "v27.0"),
             tiktok_client_key=get("TIKTOK_CLIENT_KEY"),
             tiktok_client_secret=get("TIKTOK_CLIENT_SECRET"),
+            linkedin_client_id=get("LINKEDIN_CLIENT_ID"),
+            linkedin_client_secret=get("LINKEDIN_CLIENT_SECRET"),
             customer_networks=tuple(n.strip() for n in get("HUB_CUSTOMER_NETWORKS", "tiktok").split(",")
                                     if n.strip()),
             contact_email=get("HUB_CONTACT_EMAIL"),

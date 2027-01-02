@@ -21,6 +21,13 @@ network really gives before the library, composer and calendar are built on top.
 - **Read replies** lists replies or comments on a post sent from the hub. On X
   it lists recent mentions, which X bills at a fraction of a cent each.
 
+LinkedIn posts go to the personal profile of whoever signs in, as text. The
+LinkedIn app needs two products, both granted without review: "Sign In with
+LinkedIn using OpenID Connect" and "Share on LinkedIn". Posting to a company
+page needs LinkedIn's Community Management API, which is granted by application
+to a separate app, so it is not built yet. A LinkedIn sign-in lasts about 60
+days and then has to be connected again.
+
 TikTok works differently: the hub sends a video file to the account's TikTok
 inbox as a draft, and you finish and post it inside TikTok. Posting directly
 needs TikTok's app review and audit, which refuse tools built for private use.
@@ -64,6 +71,8 @@ because each network only sends people back to an address registered with it.
      `https://hub.mojosystems.io/callback/meta`
    - TikTok app, Login Kit, redirect URI:
      `https://hub.mojosystems.io/callback/tiktok`
+   - LinkedIn app, Auth, authorized redirect URLs:
+     `https://hub.mojosystems.io/callback/linkedin`
 
 The web server in front of the hub must accept bodies up to 65 MB, because
 TikTok videos are uploaded through the hub.
@@ -76,5 +85,5 @@ be read and every account has to be connected again.
     hub/app.py            pages and the sign-in flow
     hub/store.py          database and token encryption
     hub/providers/        one module per network
-    tests/                59 tests against stand-in networks
+    tests/                68 tests against stand-in networks
     deploy/               systemd unit and nginx site

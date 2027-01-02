@@ -8,8 +8,8 @@ from hub.config import Config
 
 
 class FakeResponse:
-    def __init__(self, payload, status=200):
-        self.payload, self.status_code = payload, status
+    def __init__(self, payload, status=200, headers=None):
+        self.payload, self.status_code, self.headers = payload, status, headers or {}
 
     def json(self):
         return self.payload
@@ -21,14 +21,14 @@ class FakeHTTP:
     def __init__(self):
         self.calls, self.routes = [], []
 
-    def on(self, method, url_part, payload, status=200):
-        self.routes.append((method, url_part, payload, status))
+    def on(self, method, url_part, payload, status=200, headers=None):
+        self.routes.append((method, url_part, payload, status, headers))
 
     def request(self, method, url, timeout=None, **kwargs):
         self.calls.append({"method": method, "url": url, **kwargs})
-        for m, part, payload, status in reversed(self.routes):
+        for m, part, payload, status, headers in reversed(self.routes):
             if m == method and part in url:
-                return FakeResponse(payload, status)
+                return FakeResponse(payload, status, headers)
         raise AssertionError(f"Unexpected call: {method} {url}")
 
     def find(self, url_part):
@@ -45,6 +45,7 @@ def cfg(tmp_path):
         threads_app_id="tid", threads_app_secret="tsecret",
         meta_app_id="mid", meta_app_secret="msecret", meta_graph_version="v27.0",
         tiktok_client_key="kid", tiktok_client_secret="ksecret",
+        linkedin_client_id="lid", linkedin_client_secret="lsecret",
     )
 
 
