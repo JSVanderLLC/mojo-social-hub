@@ -4,7 +4,7 @@
 <h2>Post</h2>
 <p><a class="button primary" href="{{ url_for('compose_many') }}">Write a post</a> <span class="muted">One post, sent to every profile you tick.</span></p>
 {% for item in broadcasts %}
-<div class="card"><div class="row"><span>{{ 'Draft, not sent' if item.sent == 0 else item.sent ~ ' of ' ~ item.total ~ ' sent' }}</span><a class="button" href="{{ url_for('sent', broadcast=item.id) }}">{{ 'Review' if item.sent == 0 else 'See results' }}</a></div>
+<div class="card"><div class="row"><span>{% if item.sent == 0 and item.send_at %}Scheduled for {{ item.send_at|when }}{% elif item.sent == 0 %}Draft, not sent{% else %}{{ item.sent }} of {{ item.total }} sent{% endif %}</span><a class="button" href="{{ url_for('sent', broadcast=item.id) }}">{{ 'Review' if item.sent == 0 else 'See results' }}</a></div>
   <blockquote>{{ item.text }}</blockquote></div>
 {% endfor %}
 {% endif %}
