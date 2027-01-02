@@ -218,7 +218,7 @@ def test_initialize_and_tool_list(signed_in):
     assert note.status_code == 202
     names = [t["name"] for t in call(signed_in, token, "tools/list").get_json()["result"]["tools"]]
     assert names == ["list_profiles", "draft_post", "publish_post", "schedule_post", "cancel_schedule",
-                     "post_status", "recent_posts"]
+                     "post_status", "recent_posts", "post_results", "label_post"]
     assert call(signed_in, token, "nope").get_json()["error"]["code"] == -32601
     assert signed_in.get("/mcp", headers={"Authorization": f"Bearer {token}"}).status_code == 405
 

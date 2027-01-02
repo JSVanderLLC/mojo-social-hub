@@ -31,6 +31,20 @@ STUCK_AFTER = 120  # seconds before a delivery left mid-send may be tried again
 MAX_TARGETS = 20
 LATE_LIMIT = 3600  # a scheduled post this many seconds overdue is not sent
 SCHEDULER_EVERY = 20  # seconds between looks for posts that have come due
+RESULT_NETWORKS = ("instagram", "facebook", "x")  # where the hub can read a post's numbers
+RESULTS_EVERY = 86400  # read each profile's numbers once a day; X bills every post it returns
+RESULTS_WINDOW = 30 * 86400  # how far back to read; X drops click numbers after 30 days
+RESULTS_LOOK = 900  # seconds between the scheduler's looks for profiles due a read
+CHECK_NOW_GAP = 600  # a free network can be read again by hand after this long
+USUAL_NEEDS = 3  # posts with views on a profile before "your usual" means anything
+MAX_LABELS, MAX_LABEL = 8, 30
+# Our name for each number, and the words the page shows for it, in display order.
+NUMBER_WORDS = (("views", "views"), ("viewers", "viewers"), ("reach", "reached"), ("likes", "likes"),
+                ("reactions", "reactions"), ("comments", "comments"), ("replies", "replies"),
+                ("reposts", "reposts"), ("quotes", "quotes"), ("shares", "shares"), ("saves", "saves"),
+                ("bookmarks", "bookmarks"), ("link_clicks", "link clicks"), ("clicks", "clicks"),
+                ("profile_clicks", "profile clicks"), ("profile_visits", "profile visits"),
+                ("follows", "follows"))
 
 
 def create_app(config=None, http=None):
@@ -336,9 +350,42 @@ def create_app(config=None, http=None):
         counts = store.delivery_counts(g.account["id"])
         for row in counts:
             row["label"] = NETWORKS[row["provider"]].LABEL
-        return render_template("insights.html", counts=counts,
+        checks, now = store.list_checks(g.account["id"]), int(time.time())
+        readable = [c for c in labelled_connections() if c["provider"] in RESULT_NETWORKS]
+        for conn in readable:
+            check = checks.get((conn["provider"], conn["account_id"])) or {}
+            conn["checked"] = show_when(check["checked_at"]) if check else None
+            conn["note"] = check.get("note", "")
+        posts = results_of(g.account["id"])
+        return render_template("insights.html", counts=counts, posts=posts, readable=readable,
                                sent=sum(row["sent"] for row in counts), failed=sum(row["failed"] for row in counts),
                                profiles=len(store.list_connections(g.account["id"])))
+
+    @app.post("/hub/insights/check")
+    @login_required
+    def check_results():
+        """Read the numbers now. X is left to its daily read, because X bills each one."""
+        owner, now, read = g.account["id"], int(time.time()), 0
+        for conn in store.list_connections(owner):
+            if conn["provider"] not in RESULT_NETWORKS:
+                continue
+            last = store.last_check(owner, conn["provider"], conn["account_id"])
+            gap = RESULTS_EVERY if conn["provider"] == "x" else CHECK_NOW_GAP
+            if last and now - last["checked_at"] < gap:
+                continue
+            collect(owner, conn["provider"], conn["account_id"])
+            read += 1
+        flash(f"Read the numbers for {read} profile{'' if read == 1 else 's'}." if read
+              else "The numbers are already fresh. X is read once a day because X charges for each read.")
+        return redirect(url_for("insights"))
+
+    @app.post("/hub/insights/label/<provider>/<account_id>/<remote_id>")
+    @login_required
+    def label_result(provider, account_id, remote_id):
+        if not store.set_labels(g.account["id"], provider, account_id, remote_id,
+                                clean_labels(request.form.get("labels", ""))):
+            abort(404)
+        return redirect(url_for("insights"))
 
     @app.get("/hub/settings")
     @login_required
@@ -484,12 +531,73 @@ def create_app(config=None, http=None):
 
     app.extensions["hub_send_due"] = send_due
 
+    # ---- results: read each post's numbers back from its network ---------
+    def collect(owner, provider, account_id):
+        """Read one profile's recent posts and save their numbers. Never raises. Returns a note."""
+        now = int(time.time())
+        try:
+            if store.get_connection(owner, provider, account_id) is None:
+                return "This profile is no longer connected."
+            network, conn = load_connection(provider, account_id, owner)
+            posts, note = network.read_results(cfg, conn, now - RESULTS_WINDOW, session=http)
+        except ProviderError as exc:
+            note = f"Could not read results. {exc}"
+            store.mark_checked(owner, provider, account_id, note, now)
+        except Exception as exc:  # one network's surprise must not stop the others
+            app.logger.exception("Reading results for %s %s failed unexpectedly", provider, account_id)
+            note = f"The hub hit an unexpected problem ({type(exc).__name__})."
+            store.mark_checked(owner, provider, account_id, note, now)
+        else:
+            store.save_results(owner, provider, account_id, posts, note, now)
+        return note
+
+    def collect_due():
+        """Read every profile whose numbers are a day old. Returns how many it read."""
+        due = store.connections_to_check(RESULT_NETWORKS, int(time.time()) - RESULTS_EVERY)
+        for conn in due:
+            collect(conn["owner"], conn["provider"], conn["account_id"])
+        return len(due)
+
+    app.extensions["hub_collect_due"] = collect_due
+
+    def clean_labels(raw):
+        seen = []
+        for part in str(raw).replace("\n", ",").split(","):
+            label = " ".join(part.split()).lower()[:MAX_LABEL]
+            if label and label not in seen:
+                seen.append(label)
+        return ", ".join(seen[:MAX_LABELS])
+
+    def results_of(owner):
+        """This account's measured posts, newest first, each compared with its profile's usual."""
+        posts = store.list_results(owner)
+        views = {}
+        for post in posts:
+            if post["numbers"].get("views"):
+                views.setdefault((post["provider"], post["account_id"]), []).append(post["numbers"]["views"])
+        for post in posts:
+            post["label"] = NETWORKS[post["provider"]].LABEL
+            post["account_name"] = post["account_name"] or "a removed profile"
+            post["shown"] = [(words, post["numbers"][name]) for name, words in NUMBER_WORDS
+                             if name in post["numbers"]]
+            if "avg_watch_ms" in post["numbers"]:
+                post["shown"].append(("seconds watched on average", round(post["numbers"]["avg_watch_ms"] / 1000, 1)))
+            same = sorted(views.get((post["provider"], post["account_id"]), []))
+            usual = same[len(same) // 2] if len(same) >= USUAL_NEEDS else None
+            mine = post["numbers"].get("views")
+            post["against_usual"] = round(mine / usual, 1) if usual and mine is not None else None
+        return posts
+
     cfg_every = 0.2 if app.testing or http is not None else SCHEDULER_EVERY
 
     def scheduler_loop():
+        next_look = time.time() + 60
         while True:
             try:
                 send_due()
+                if time.time() >= next_look:
+                    next_look = time.time() + RESULTS_LOOK
+                    collect_due()
             except Exception:
                 app.logger.exception("The scheduler hit a problem and will look again")
             time.sleep(cfg_every)
@@ -603,7 +711,8 @@ def create_app(config=None, http=None):
 
     assistant.install(app, store, cfg, check_post=check_post, deliver=deliver,
                       text_only=TEXT_ONLY, needs_picture=NEEDS_PICTURE,
-                      parse_when=parse_when, show_when=show_when)
+                      parse_when=parse_when, show_when=show_when,
+                      results_of=results_of, clean_labels=clean_labels)
 
     # ---- test post: write, review, then publish ------------------------
     @app.route("/post/<provider>/<account_id>", methods=["GET", "POST"])

@@ -30,10 +30,10 @@ def test_home_counts_and_insights_count_what_was_sent(app, http, signed_in):
     home = signed_in.get("/hub").get_data(as_text=True)
     assert "<b>3</b><span>Profiles connected" in home and "Sent to 2" in home
     html = signed_in.get("/hub/insights").get_data(as_text=True)
-    assert "<b>2</b><span>Posts delivered" in html and html.count("1 sent") == 2
+    assert "<b>2</b><span>Delivered by the hub" in html and html.count("1 sent") == 2
 
 
 def test_insights_only_count_the_signed_in_account(app, http, signed_in, customer):
     three_profiles(app, http)
     publish(signed_in, ["x:42"])
-    assert "<b>0</b><span>Posts delivered" in customer.get("/hub/insights").get_data(as_text=True)
+    assert "<b>0</b><span>Delivered by the hub" in customer.get("/hub/insights").get_data(as_text=True)

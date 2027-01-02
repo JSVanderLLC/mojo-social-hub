@@ -99,6 +99,36 @@ CREATE TABLE IF NOT EXISTS attempts (
     detail       TEXT NOT NULL DEFAULT '',
     at           INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS results (
+    owner        INTEGER NOT NULL,
+    provider     TEXT NOT NULL,
+    account_id   TEXT NOT NULL,
+    remote_id    TEXT NOT NULL,
+    text         TEXT NOT NULL DEFAULT '',
+    kind         TEXT NOT NULL DEFAULT 'post',
+    posted_at    INTEGER,
+    numbers      TEXT NOT NULL DEFAULT '{}',
+    labels       TEXT NOT NULL DEFAULT '',
+    checked_at   INTEGER NOT NULL,
+    PRIMARY KEY (owner, provider, account_id, remote_id)
+);
+CREATE TABLE IF NOT EXISTS result_days (
+    owner        INTEGER NOT NULL,
+    provider     TEXT NOT NULL,
+    account_id   TEXT NOT NULL,
+    remote_id    TEXT NOT NULL,
+    day          TEXT NOT NULL,
+    numbers      TEXT NOT NULL,
+    PRIMARY KEY (owner, provider, account_id, remote_id, day)
+);
+CREATE TABLE IF NOT EXISTS result_checks (
+    owner        INTEGER NOT NULL,
+    provider     TEXT NOT NULL,
+    account_id   TEXT NOT NULL,
+    checked_at   INTEGER NOT NULL,
+    note         TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (owner, provider, account_id)
+)
 """
 
 # A delivery is 'pending' until the hub starts on it, 'sending' while the network is
@@ -190,7 +220,7 @@ class Store:
         with closing(self._connect()) as db, db:
             db.execute("DELETE FROM connections WHERE owner=?", (account,))
             db.execute("DELETE FROM posts WHERE owner=?", (account,))
-            for table in ("attempts", "deliveries", "broadcasts"):
+            for table in ("attempts", "deliveries", "broadcasts", "results", "result_days", "result_checks"):
                 db.execute(f"DELETE FROM {table} WHERE owner=?", (account,))
             db.execute("DELETE FROM oauth_tokens WHERE grant_id IN (SELECT id FROM grants WHERE owner=?)",
                        (account,))
@@ -261,6 +291,8 @@ class Store:
     def delete_connection(self, owner, provider, account_id):
         with closing(self._connect()) as db, db:
             db.execute("DELETE FROM connections WHERE owner=? AND provider=? AND account_id=?",
+                       (owner, provider, str(account_id)))
+            db.execute("DELETE FROM result_checks WHERE owner=? AND provider=? AND account_id=?",
                        (owner, provider, str(account_id)))
 
     def record_post(self, owner, provider, account_id, remote_id, text):
@@ -348,6 +380,82 @@ class Store:
                 " FROM deliveries WHERE owner=? GROUP BY provider, account_id ORDER BY sent DESC, provider",
                 (owner,)).fetchall()
         return [dict(row) for row in rows]
+
+    # ---- results read back from the networks ------------------------------
+    def connections_to_check(self, providers, before):
+        """Every connection on these networks whose results were last read before a time, or never."""
+        marks = ",".join("?" for _ in providers)
+        with closing(self._connect()) as db:
+            rows = db.execute(
+                "SELECT c.owner, c.provider, c.account_id FROM connections c"
+                " LEFT JOIN result_checks k ON k.owner=c.owner AND k.provider=c.provider"
+                " AND k.account_id=c.account_id"
+                f" WHERE c.provider IN ({marks}) AND COALESCE(k.checked_at, 0) < ?"
+                " ORDER BY c.owner, c.provider", (*providers, before)).fetchall()
+        return [dict(row) for row in rows]
+
+    def last_check(self, owner, provider, account_id):
+        return self._one("SELECT checked_at, note FROM result_checks WHERE owner=? AND provider=?"
+                         " AND account_id=?", (owner, provider, str(account_id)))
+
+    def mark_checked(self, owner, provider, account_id, note="", now=None):
+        """Record a look at one profile, whether or not it brought numbers back."""
+        with closing(self._connect()) as db, db:
+            db.execute("INSERT OR REPLACE INTO result_checks VALUES (?, ?, ?, ?, ?)",
+                       (owner, provider, str(account_id), now or int(time.time()), (note or "")[:500]))
+
+    def save_results(self, owner, provider, account_id, posts, note="", now=None):
+        """Keep the latest numbers for each post and one copy per day, which the networks drop later."""
+        now = now or int(time.time())
+        day = time.strftime("%Y-%m-%d", time.gmtime(now))
+        with closing(self._connect()) as db, db:
+            for post in posts:
+                key = (owner, provider, str(account_id), str(post["remote_id"]))
+                numbers = json.dumps(post.get("numbers") or {}, sort_keys=True)
+                db.execute(
+                    "INSERT INTO results (owner, provider, account_id, remote_id, text, kind, posted_at,"
+                    " numbers, checked_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                    " ON CONFLICT (owner, provider, account_id, remote_id) DO UPDATE SET"
+                    " text=excluded.text, kind=excluded.kind, posted_at=excluded.posted_at,"
+                    " numbers=excluded.numbers, checked_at=excluded.checked_at",
+                    (*key, (post.get("text") or "")[:5000], post.get("kind") or "post",
+                     post.get("posted_at"), numbers, now))
+                db.execute("INSERT OR REPLACE INTO result_days VALUES (?, ?, ?, ?, ?, ?)", (*key, day, numbers))
+            db.execute("INSERT OR REPLACE INTO result_checks VALUES (?, ?, ?, ?, ?)",
+                       (owner, provider, str(account_id), now, (note or "")[:500]))
+
+    def list_results(self, owner, limit=60):
+        with closing(self._connect()) as db:
+            rows = db.execute(
+                "SELECT r.*, c.account_name FROM results r LEFT JOIN connections c ON c.owner=r.owner"
+                " AND c.provider=r.provider AND c.account_id=r.account_id"
+                " WHERE r.owner=? ORDER BY r.posted_at DESC, r.remote_id DESC LIMIT ?",
+                (owner, limit)).fetchall()
+        found = [dict(row) for row in rows]
+        for row in found:
+            row["numbers"] = json.loads(row["numbers"])
+        return found
+
+    def result_days(self, owner, provider, account_id, remote_id):
+        with closing(self._connect()) as db:
+            rows = db.execute(
+                "SELECT day, numbers FROM result_days WHERE owner=? AND provider=? AND account_id=?"
+                " AND remote_id=? ORDER BY day", (owner, provider, str(account_id), str(remote_id))).fetchall()
+        return [{"day": row["day"], "numbers": json.loads(row["numbers"])} for row in rows]
+
+    def list_checks(self, owner):
+        with closing(self._connect()) as db:
+            rows = db.execute("SELECT provider, account_id, checked_at, note FROM result_checks"
+                              " WHERE owner=?", (owner,)).fetchall()
+        return {(row["provider"], row["account_id"]): dict(row) for row in rows}
+
+    def set_labels(self, owner, provider, account_id, remote_id, labels):
+        """Returns False when the post is not one of this account's."""
+        with closing(self._connect()) as db, db:
+            done = db.execute(
+                "UPDATE results SET labels=? WHERE owner=? AND provider=? AND account_id=? AND remote_id=?",
+                (labels, owner, provider, str(account_id), str(remote_id)))
+            return done.rowcount == 1
 
     def set_schedule(self, owner, broadcast, send_at):
         """Set or clear when a post goes out. False once any profile has it or may have it."""

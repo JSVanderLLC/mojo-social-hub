@@ -1,4 +1,6 @@
 """Shared pieces for the network modules."""
+import datetime
+
 import requests
 
 TIMEOUT = 20
@@ -35,6 +37,27 @@ def call(method, url, *, session=None, id_header=None, **kwargs):
         data = data if isinstance(data, dict) else {}
         data.setdefault("id", (getattr(response, "headers", None) or {}).get(id_header))
     return data
+
+
+def epoch(stamp):
+    """Seconds since 1970 for a network's ISO time, or None if it cannot be read."""
+    try:
+        text = str(stamp).replace("Z", "+00:00")
+        if len(text) > 5 and text[-5] in "+-" and ":" not in text[-5:]:
+            text = text[:-2] + ":" + text[-2:]  # Meta writes +0000
+        when = datetime.datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=datetime.timezone.utc)
+    return int(when.timestamp())
+
+
+def whole(value):
+    """A count as a whole number, or None when the network sent something else."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return int(value)
 
 
 def _host(url):

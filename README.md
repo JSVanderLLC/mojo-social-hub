@@ -29,6 +29,12 @@ network really gives before the library, composer and calendar are built on top.
   failed instead of sent late, and a failure is never retried automatically.
   Each profile can have its own caption. The assistant tools can schedule and
   cancel too, but only on a connection allowed to publish.
+- Results: once a day the scheduler reads each Instagram, Facebook and X profile's posts from
+  the last 30 days and saves their numbers, plus one copy per day, for the Insights page and
+  the assistant's `post_results` tool. X bills each post it returns, so X is never read more
+  than once a day. Views, saves and clicks on Instagram and Facebook need `META_INSIGHTS=on`
+  after the two permissions are added to the Meta app; until then the hub shows likes,
+  comments and shares and says why the rest is missing.
 - **Use the hub from Claude or ChatGPT.** Add `https://hub.mojosystems.io/mcp` as a
   custom connector. The assistant sends you to the hub to sign in and approve it.
   By default it can only prepare posts, which you publish in the hub; tick
@@ -104,5 +110,5 @@ be read and every account has to be connected again.
     hub/app.py            pages and the sign-in flow
     hub/store.py          database and token encryption
     hub/providers/        one module per network
-    tests/                118 tests against stand-in networks
+    tests/                129 tests against stand-in networks
     deploy/               systemd unit and nginx site

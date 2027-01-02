@@ -8,7 +8,7 @@ import hashlib
 import time
 from urllib.parse import urlencode
 
-from .base import call
+from .base import ProviderError, call, epoch, whole
 
 NAME = "x"
 LABEL = "X"
@@ -89,6 +89,40 @@ def _headers(conn):
 def post_text(cfg, conn, text, image_url=None, session=None):
     data = call("POST", f"{API}/tweets", session=session, headers=_headers(conn), json={"text": text})
     return data["data"]["id"]
+
+
+RESULT_FIELDS = (("views", "impression_count"), ("likes", "like_count"), ("replies", "reply_count"),
+                 ("reposts", "retweet_count"), ("quotes", "quote_count"), ("bookmarks", "bookmark_count"),
+                 ("link_clicks", "url_link_clicks"), ("profile_clicks", "user_profile_clicks"))
+
+
+def read_results(cfg, conn, since, session=None):
+    """The account's own posts since a time, with their numbers. Returns (posts, note).
+
+    X bills each post returned ($0.001 when the account owns the developer app), once per
+    UTC day, so the hub asks once a day and leaves out replies and reposts. Link and profile
+    clicks exist only for 30 days after posting; asking for them on an older post is refused.
+    Docs: https://docs.x.com/x-api/fundamentals/metrics
+    """
+    params = {"max_results": 100, "exclude": "retweets,replies",
+              "start_time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(since)),
+              "tweet.fields": "created_at,public_metrics,non_public_metrics"}
+    url, note = f"{API}/users/{conn['account_id']}/tweets", ""
+    try:
+        data = call("GET", url, session=session, headers=_headers(conn), params=params)
+    except ProviderError as exc:
+        note = f"X gave the public numbers only. {exc}"
+        params["tweet.fields"] = "created_at,public_metrics"
+        data = call("GET", url, session=session, headers=_headers(conn), params=params)
+    posts = []
+    for item in data.get("data", []):
+        merged = dict(item.get("public_metrics") or {})
+        merged.update(item.get("non_public_metrics") or {})
+        numbers = {name: whole(merged.get(field)) for name, field in RESULT_FIELDS}
+        posts.append({"remote_id": item["id"], "text": item.get("text", ""), "kind": "post",
+                      "posted_at": epoch(item.get("created_at")),
+                      "numbers": {k: v for k, v in numbers.items() if v is not None}})
+    return posts, note
 
 
 def list_replies(cfg, conn, remote_id=None, session=None):

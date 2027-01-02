@@ -25,6 +25,7 @@ class Config:
     contact_email: str = ""
     timezone: str = "America/New_York"
     scheduler: bool = False
+    meta_insights: bool = False
 
     @classmethod
     def from_env(cls, env=None):
@@ -55,6 +56,7 @@ class Config:
             contact_email=get("HUB_CONTACT_EMAIL"),
             timezone=get("HUB_TIMEZONE", "America/New_York"),
             scheduler=get("HUB_SCHEDULER", "on").lower() not in ("off", "0", "no", "false"),
+            meta_insights=get("META_INSIGHTS", "off").lower() in ("on", "1", "yes", "true"),
         )
 
     def missing_required(self):
