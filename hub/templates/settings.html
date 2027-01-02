@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% set nav = 'settings' %}
+{% block body %}
+<h1 class="title">More</h1>
+<h2>Use the hub from Claude or ChatGPT</h2>
+<p class="muted">Add this address as a custom connector in the assistant: <code>{{ mcp_url }}</code><br>It then asks you to sign in here and choose what it may do. By default it can only prepare posts for you to publish.</p>
+{% for item in assistants %}
+<div class="card"><div class="row">
+  <div><strong>{{ item.client_name }}</strong><div class="muted">{{ 'Can publish posts it prepared' if item.can_publish else 'Can prepare posts only' }}{% if item.last_used_at %} &middot; last used {{ ((now - item.last_used_at) // 86400) }} days ago{% endif %}</div></div>
+  <form method="post" action="{{ url_for('remove_assistant', grant=item.id) }}"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><button class="quiet">Remove</button></form>
+</div></div>
+{% else %}<div class="empty">No assistant connected.</div>{% endfor %}
+<h2>Account</h2>
+<div class="card"><div class="row"><div><strong>{{ 'Owner' if g.is_owner else g.account.business }}</strong><div class="muted">Signed in</div></div>
+  <div class="row">{% if g.is_owner %}<a class="button" href="{{ url_for('customers') }}">Customers</a>{% endif %}
+  <form method="post" action="{{ url_for('logout') }}"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><button>Sign out</button></form></div></div></div>
+{% if not g.is_owner %}<p><a class="muted" href="{{ url_for('delete_account') }}">Delete my account</a></p>{% endif %}
+{% endblock %}

@@ -1,10 +1,12 @@
 {% extends "base.html" %}
+{% from "_bits.html" import net %}
+{% set nav = 'home' %}
 {% block body %}
-<h2>{% if untouched and broadcast.send_at %}Scheduled for {{ broadcast.send_at|when }}{% elif untouched %}Draft, not sent{% else %}{{ done }} of {{ broadcast.deliveries|length }} sent{% endif %}</h2>
+<h1 class="title">{% if untouched and broadcast.send_at %}Scheduled for {{ broadcast.send_at|when }}{% elif untouched %}Draft, not sent{% else %}{{ done }} of {{ broadcast.deliveries|length }} sent{% endif %}</h1>
 <blockquote>{{ broadcast.text }}</blockquote>
 {% if broadcast.image_url %}<p class="muted">Picture: <code>{{ broadcast.image_url }}</code></p>{% endif %}
 {% if waiting > 1 or (waiting and done == 0) %}
-<div class="row" style="justify-content:flex-start">
+<div class="row start">
   <form method="post" action="{{ url_for('publish_rest', broadcast=broadcast.id) }}"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><button class="primary">{{ 'Publish now' if untouched else 'Send the rest' }}</button></form>
   {% if untouched %}<form method="post" action="{{ url_for('discard', broadcast=broadcast.id) }}"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><button>{{ 'Cancel and discard' if broadcast.send_at else 'Discard' }}</button></form>{% endif %}
 </div>
@@ -13,13 +15,13 @@
 {% for delivery in broadcast.deliveries %}
 <div class="card">
   <div class="row">
-    <div><strong>{{ delivery.label }}</strong> {{ delivery.account_name }}
+    <div class="fill"><div class="who">{{ net(delivery.provider) }}<div><strong>{{ delivery.account_name }}</strong><span class="muted">{{ delivery.label }}</span></div></div>
       {% if delivery.text %}<blockquote>{{ delivery.text }}</blockquote>{% endif %}
-      {% if delivery.status == 'sent' %}<div class="muted">Sent.</div>
+      {% if delivery.status == 'sent' %}<p><span class="chip good">Sent</span></p>
       {% elif delivery.status == 'failed' %}<div class="flash problem">Not sent. {{ delivery.error }}</div>
       {% elif delivery.stuck %}<div class="flash problem">The hub stopped while sending this one, so it may or may not be on {{ delivery.label }}. Look at the profile before sending again.</div>
-      {% elif delivery.status == 'sending' %}<div class="muted">Sending now. Reload this page in a moment.</div>
-      {% else %}<div class="muted">{{ 'Waiting for its time.' if broadcast.send_at else 'Not sent yet.' }}</div>{% endif %}
+      {% elif delivery.status == 'sending' %}<p><span class="chip planned">Sending now</span> <span class="muted">Reload this page in a moment.</span></p>
+      {% else %}<p><span class="chip {{ 'planned' if broadcast.send_at else 'draft' }}">{{ 'Waiting for its time' if broadcast.send_at else 'Not sent yet' }}</span></p>{% endif %}
     </div>
     {% if delivery.status in ('failed', 'pending') or delivery.stuck %}
     <form method="post" action="{{ url_for('retry', broadcast=broadcast.id, delivery=delivery.id) }}">

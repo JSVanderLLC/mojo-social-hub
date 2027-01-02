@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% from "_bits.html" import net %}
+{% set nav = 'profiles' %}
+{% block body %}
+<h1 class="title">Profiles</h1>
+<p class="lede">The accounts and pages the hub can post to. You sign in on each network's own page; the hub never sees your password.</p>
+<div class="grid even">
+<div>
+<h2>Connected accounts</h2>
+{% for conn in connections %}
+<div class="card">
+  <div class="who">{{ net(conn.provider) }}<div><strong>{{ conn.account_name }}</strong><span class="muted">{{ conn.label }}</span></div></div>
+  {% if conn.expires_at and conn.provider == 'linkedin' %}<p class="muted">Sign-in lasts {{ ((conn.expires_at - now) // 86400) }} more days, then LinkedIn asks you to connect again.</p>{% endif %}
+  {% if conn.expires_at and conn.provider == 'threads' %}<p class="muted">Sign-in renews itself; lapses in {{ ((conn.expires_at - now) // 86400) }} days if the hub is not used.</p>{% endif %}
+  <div class="row start" style="margin-top:12px">
+    <a class="button" href="{{ url_for('compose', provider=conn.provider, account_id=conn.account_id) }}">{{ 'Send a video' if conn.provider == 'tiktok' else 'Test post' }}</a>
+    {% if conn.provider == 'x' %}<a class="button" href="{{ url_for('replies', provider='x', account_id=conn.account_id) }}">Read mentions</a>{% endif %}
+    <form method="post" action="{{ url_for('disconnect', provider=conn.provider, account_id=conn.account_id) }}"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><button class="quiet">Remove</button></form>
+  </div>
+</div>
+{% else %}<div class="empty">Nothing connected yet.</div>{% endfor %}
+</div>
+<div>
+<h2>Connect an account</h2>
+{% for item in sign_ins %}
+<div class="card">
+  <div class="row">
+    <strong>{{ item.label }}</strong>
+    {% if item.configured %}
+    <form method="post" action="{{ url_for('connect', name=item.name) }}"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><button class="primary">Connect</button></form>
+    {% else %}<span class="muted">{{ "App keys not on the server yet" if g.is_owner else "Not available yet" }}</span>{% endif %}
+  </div>
+  {% if g.is_owner %}<details><summary class="muted">Callback address</summary><div class="muted">Register this with the network: <code>{{ item.callback }}</code></div></details>{% endif %}
+</div>
+{% endfor %}
+</div>
+</div>
+{% endblock %}

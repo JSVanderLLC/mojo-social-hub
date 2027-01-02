@@ -315,7 +315,7 @@ def install(app, store, cfg, *, check_post, deliver, text_only, needs_picture, p
             return redirect(url_for("login"))
         store.revoke_grant(g.account["id"], grant)
         flash("That assistant can no longer use the hub.")
-        return redirect(url_for("home"))
+        return redirect(url_for("settings"))
 
     # ---- tools ---------------------------------------------------------------
     def profiles_of(owner):

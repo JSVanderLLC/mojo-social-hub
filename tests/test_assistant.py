@@ -192,7 +192,7 @@ def test_tokens_are_stored_hashed_and_expire(signed_in, cfg):
 
 def test_removing_the_assistant_in_the_hub_cuts_it_off(signed_in):
     tokens = connect_assistant(signed_in)
-    home = signed_in.get("/hub").get_data(as_text=True)
+    home = signed_in.get("/hub/settings").get_data(as_text=True)
     assert "Claude" in home and "Can prepare posts only" in home
     grant = re.search(r"/assistants/(\d+)/remove", home).group(1)
     signed_in.post(f"/assistants/{grant}/remove", data={"csrf": csrf_of(signed_in, "/hub")})

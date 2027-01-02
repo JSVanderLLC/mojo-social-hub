@@ -78,7 +78,7 @@ def test_customers_cannot_see_or_touch_each_other(app, signed_in, customer, http
 
 
 def test_customers_only_get_opened_networks(customer, http):
-    html = customer.get("/hub").get_data(as_text=True)
+    html = customer.get("/hub/profiles").get_data(as_text=True)
     assert "/connect/tiktok" in html and "/connect/x" not in html
     token = csrf_of(customer, "/hub")
     for name in ["x", "threads", "meta"]:

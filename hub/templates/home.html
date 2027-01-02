@@ -1,61 +1,40 @@
 {% extends "base.html" %}
+{% from "_bits.html" import net, post_card %}
+{% set nav = 'home' %}
 {% block body %}
-{% if can_compose %}
-<h2>Post</h2>
-<p><a class="button primary" href="{{ url_for('compose_many') }}">Write a post</a> <span class="muted">One post, sent to every profile you tick.</span></p>
-{% for item in broadcasts %}
-<div class="card"><div class="row"><span>{% if item.sent == 0 and item.send_at %}Scheduled for {{ item.send_at|when }}{% elif item.sent == 0 %}Draft, not sent{% else %}{{ item.sent }} of {{ item.total }} sent{% endif %}</span><a class="button" href="{{ url_for('sent', broadcast=item.id) }}">{{ 'Review' if item.sent == 0 else 'See results' }}</a></div>
-  <blockquote>{{ item.text }}</blockquote></div>
-{% endfor %}
-{% endif %}
-
-<h2>Connect an account</h2>
-{% for item in sign_ins %}
-<div class="card">
-  <div class="row">
-    <strong>{{ item.label }}</strong>
-    {% if item.configured %}
-    <form method="post" action="{{ url_for('connect', name=item.name) }}"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><button class="primary">Connect</button></form>
-    {% else %}<span class="muted">{{ "App keys not on the server yet" if g.is_owner else "Not available yet" }}</span>{% endif %}
-  </div>
-  {% if g.is_owner %}<div class="muted">Callback address to register with the network: <code>{{ item.callback }}</code></div>{% endif %}
+<h1 class="title">Home</h1>
+<p class="lede">{% if can_compose %}Write once and send it to every profile you tick, now or at a time you pick.{% else %}Connect a profile to start posting.{% endif %}</p>
+<p{% if can_compose %} class="cta"{% endif %}>{% if can_compose %}<a class="button primary big" href="{{ url_for('compose_many') }}">Write a post</a>{% else %}<a class="button primary big" href="{{ url_for('profiles') }}">Connect a profile</a>{% endif %}</p>
+<div class="tiles">
+  <a class="tile" href="{{ url_for('profiles') }}"><b>{{ connections|length }}</b><span>Profiles connected</span></a>
+  <div class="tile"><b>{{ scheduled|length }}</b><span>Scheduled</span></div>
+  <div class="tile"><b>{{ drafts|length }}</b><span>Drafts</span></div>
+  <a class="tile" href="{{ url_for('insights') }}"><b>{{ recent|length + posts|length }}</b><span>Recent posts sent</span></a>
 </div>
-{% endfor %}
-
-<h2>Connected accounts</h2>
-{% for conn in connections %}
-<div class="card">
-  <div class="row">
-    <div><strong>{{ conn.label }}</strong> {{ conn.account_name }}
-      {% if conn.expires_at and conn.provider == 'linkedin' %}<div class="muted">Sign-in lasts {{ ((conn.expires_at - now) // 86400) }} more days, then LinkedIn asks you to connect again.</div>{% endif %}
-      {% if conn.expires_at and conn.provider == 'threads' %}<div class="muted">Sign-in renews itself; lapses in {{ ((conn.expires_at - now) // 86400) }} days if the hub is not used.</div>{% endif %}
+<div class="grid">
+<div>
+  <h2>Coming up</h2>
+  {% for item in scheduled %}{{ post_card(item) }}{% else %}<div class="empty">Nothing scheduled. Pick a time when you write a post and the hub sends it by itself.</div>{% endfor %}
+  {% if drafts %}<h2>Drafts</h2>{% for item in drafts %}{{ post_card(item) }}{% endfor %}{% endif %}
+  <h2>Sent</h2>
+  {% for item in recent %}{{ post_card(item) }}{% endfor %}
+  {% for post in posts %}
+  <div class="card">
+    <div class="row"><div class="who">{{ net(post.provider) }}<strong>{{ post.label }}</strong></div>
+      {% if post.provider == 'tiktok' %}<a class="button" href="{{ url_for('tiktok_status', account_id=post.account_id, post=post.remote_id) }}">Check status</a>
+      {% elif post.provider not in ('x', 'linkedin') %}<a class="button" href="{{ url_for('replies', provider=post.provider, account_id=post.account_id, post=post.remote_id) }}">Read replies</a>{% endif %}
     </div>
-    <div class="row">
-      <a class="button" href="{{ url_for('compose', provider=conn.provider, account_id=conn.account_id) }}">{{ 'Send a video' if conn.provider == 'tiktok' else 'Test post' }}</a>
-      {% if conn.provider == 'x' %}<a class="button" href="{{ url_for('replies', provider='x', account_id=conn.account_id) }}">Read mentions</a>{% endif %}
-      <form method="post" action="{{ url_for('disconnect', provider=conn.provider, account_id=conn.account_id) }}"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><button>Remove</button></form>
-    </div>
+    <blockquote class="clip">{{ post.text }}</blockquote>
   </div>
+  {% endfor %}
+  {% if not recent and not posts %}<div class="empty">No posts yet.</div>{% endif %}
 </div>
-{% else %}<p class="muted">Nothing connected yet.</p>{% endfor %}
-
-<h2>Posts sent from the hub</h2>
-{% for post in posts %}
-<div class="card">
-  <div class="row"><strong>{{ post.label }}</strong>
-    {% if post.provider == 'tiktok' %}<a class="button" href="{{ url_for('tiktok_status', account_id=post.account_id, post=post.remote_id) }}">Check status</a>
-    {% elif post.provider not in ('x', 'linkedin') %}<a class="button" href="{{ url_for('replies', provider=post.provider, account_id=post.account_id, post=post.remote_id) }}">Read replies</a>{% endif %}
-  </div>
-  <blockquote>{{ post.text }}</blockquote>
+<div>
+  <h2>Your profiles</h2>
+  {% for conn in connections %}
+  <div class="card"><div class="who">{{ net(conn.provider) }}<div><strong>{{ conn.account_name }}</strong><span class="muted">{{ conn.label }}</span></div></div></div>
+  {% else %}<div class="empty">Nothing connected yet.</div>{% endfor %}
+  <p><a class="button" href="{{ url_for('profiles') }}">Manage profiles</a></p>
 </div>
-{% else %}<p class="muted">No posts yet.</p>{% endfor %}
-<h2>Use the hub from Claude or ChatGPT</h2>
-<p class="muted">Add this address as a custom connector in the assistant: <code>{{ mcp_url }}</code><br>It then asks you to sign in here and choose what it may do. By default it can only prepare posts for you to publish.</p>
-{% for item in assistants %}
-<div class="card"><div class="row">
-  <div><strong>{{ item.client_name }}</strong><div class="muted">{{ 'Can publish posts it prepared' if item.can_publish else 'Can prepare posts only' }}{% if item.last_used_at %} &middot; last used {{ ((now - item.last_used_at) // 86400) }} days ago{% endif %}</div></div>
-  <form method="post" action="{{ url_for('remove_assistant', grant=item.id) }}"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><button>Remove</button></form>
-</div></div>
-{% else %}<p class="muted">No assistant connected.</p>{% endfor %}
-{% if not g.is_owner %}<p><a class="muted" href="{{ url_for('delete_account') }}">Delete my account</a></p>{% endif %}
+</div>
 {% endblock %}
