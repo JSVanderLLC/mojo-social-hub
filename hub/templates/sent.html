@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block body %}
+<h2>{{ done }} of {{ broadcast.deliveries|length }} sent</h2>
+<blockquote>{{ broadcast.text }}</blockquote>
+{% if broadcast.image_url %}<p class="muted">Picture: <code>{{ broadcast.image_url }}</code></p>{% endif %}
+{% for delivery in broadcast.deliveries %}
+<div class="card">
+  <div class="row">
+    <div><strong>{{ delivery.label }}</strong> {{ delivery.account_name }}
+      {% if delivery.status == 'sent' %}<div class="muted">Sent.</div>
+      {% elif delivery.status == 'failed' %}<div class="flash problem">Not sent. {{ delivery.error }}</div>
+      {% elif delivery.stuck %}<div class="flash problem">The hub stopped while sending this one, so it may or may not be on {{ delivery.label }}. Look at the profile before sending again.</div>
+      {% elif delivery.status == 'sending' %}<div class="muted">Sending now. Reload this page in a moment.</div>
+      {% else %}<div class="muted">Not sent yet.</div>{% endif %}
+    </div>
+    {% if delivery.status in ('failed', 'pending') or delivery.stuck %}
+    <form method="post" action="{{ url_for('retry', broadcast=broadcast.id, delivery=delivery.id) }}">
+      <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+      {% if delivery.stuck %}<label class="muted"><input type="checkbox" name="checked" value="yes" required> I looked and it is not there</label>{% endif %}
+      <button class="primary">{{ 'Send' if delivery.status == 'pending' else 'Try again' }}</button>
+    </form>
+    {% endif %}
+  </div>
+</div>
+{% endfor %}
+<p><a class="button" href="{{ url_for('home') }}">Back</a></p>
+{% endblock %}

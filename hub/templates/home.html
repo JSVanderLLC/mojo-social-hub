@@ -13,6 +13,15 @@
 </div>
 {% endfor %}
 
+{% if can_compose %}
+<h2>Post</h2>
+<p><a class="button" href="{{ url_for('compose_many') }}">Write a post for several profiles</a></p>
+{% for item in broadcasts %}
+<div class="card"><div class="row"><span>{{ item.sent }} of {{ item.total }} sent</span><a class="button" href="{{ url_for('sent', broadcast=item.id) }}">See results</a></div>
+  <blockquote>{{ item.text }}</blockquote></div>
+{% endfor %}
+{% endif %}
+
 <h2>Connected accounts</h2>
 {% for conn in connections %}
 <div class="card">

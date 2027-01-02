@@ -16,6 +16,12 @@ network really gives before the library, composer and calendar are built on top.
 - **Connect** sends you to the network to approve access, then stores the
   access token encrypted in a local database. Tokens are never shown on a page
   and never written to logs.
+- **Write a post for several profiles** sends one post to every profile you tick.
+  Each profile gets its own result. One failing does not stop the others, and
+  "Try again" resends only the one that failed. Pressing Publish twice sends once.
+  A delivery the hub was cut off from mid-send is never resent until you tick that
+  you looked at the profile. Sending happens while the page loads; there is no
+  background worker or scheduling yet.
 - **Test post** has two steps. You write, the hub shows exactly what will be
   published, and only "Publish now" sends it.
 - **Read replies** lists replies or comments on a post sent from the hub. On X
@@ -85,5 +91,5 @@ be read and every account has to be connected again.
     hub/app.py            pages and the sign-in flow
     hub/store.py          database and token encryption
     hub/providers/        one module per network
-    tests/                68 tests against stand-in networks
+    tests/                82 tests against stand-in networks
     deploy/               systemd unit and nginx site

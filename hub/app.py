@@ -13,7 +13,7 @@ from werkzeug.security import check_password_hash, generate_password_hash
 
 from .config import Config
 from .providers import NETWORKS, SIGN_INS, ProviderError, linkedin, tiktok
-from .store import OWNER_ID, Store
+from .store import OWNER_ID, SENDING, Store
 
 STATE_TTL = 600  # seconds a sign-in attempt stays valid
 INVITE_TTL = 14 * 86400
@@ -21,6 +21,9 @@ RESET_TTL = 86400
 MIN_PASSWORD = 10
 TEXT_ONLY = ("x", linkedin.NAME)  # networks the hub cannot send a picture to yet
 NO_REPLIES = (tiktok.NAME, linkedin.NAME)  # networks whose replies the hub may not read
+NEEDS_PICTURE = ("instagram",)
+STUCK_AFTER = 120  # seconds before a delivery left mid-send may be tried again
+MAX_TARGETS = 20
 
 
 def create_app(config=None, http=None):
@@ -296,7 +299,9 @@ def create_app(config=None, http=None):
         for post in posts:
             post["label"] = NETWORKS[post["provider"]].LABEL
         return render_template("home.html", sign_ins=sign_ins, connections=connections,
-                               posts=posts, now=int(time.time()))
+                               posts=posts, now=int(time.time()),
+                               broadcasts=store.list_broadcasts(g.account["id"]),
+                               can_compose=any(c["provider"] != tiktok.NAME for c in connections))
 
     # ---- connect an account -------------------------------------------
     @app.post("/connect/<name>")
@@ -350,6 +355,115 @@ def create_app(config=None, http=None):
         store.delete_connection(g.account["id"], provider, account_id)
         flash("Removed from the hub. To fully revoke access, also remove the app in that network's settings.")
         return redirect(url_for("home"))
+
+    # ---- one post to several profiles: write, review, publish, results ---
+    def check_post(text, image_url, targets):
+        """Return what stops this post going to these profiles, or None."""
+        if not targets:
+            return "Choose at least one profile."
+        if len(targets) > MAX_TARGETS:
+            return f"Choose up to {MAX_TARGETS} profiles for one post."
+        if not text:
+            return "Write something first."
+        if image_url and not image_url.startswith("https://"):
+            return "The picture address must start with https://."
+        for target in targets:
+            network = NETWORKS[target["provider"]]
+            if len(text) > network.MAX_CHARS:
+                return (f"{network.LABEL} allows {network.MAX_CHARS} characters. This is {len(text)}."
+                        f" Shorten it, or leave {target['account_name']} out.")
+            if target["provider"] in NEEDS_PICTURE and not image_url:
+                return (f"{network.LABEL} posts need a picture. Give the public web address of a JPEG,"
+                        f" or leave {target['account_name']} out.")
+        return None
+
+    def deliver(broadcast, delivery):
+        """Send one claimed delivery and record how it ended. Never raises."""
+        owner = g.account["id"]
+        provider, account_id = delivery["provider"], delivery["account_id"]
+        network = NETWORKS.get(provider)
+        try:
+            if network is None or store.get_connection(owner, provider, account_id) is None:
+                raise ProviderError("This profile is no longer connected. Connect it again, then retry.")
+            network, conn = load_connection(provider, account_id)
+            picture = None if provider in TEXT_ONLY else (broadcast["image_url"] or None)
+            remote_id = network.post_text(cfg, conn, broadcast["text"], picture, session=http)
+        except ProviderError as exc:
+            store.finish_delivery(owner, delivery["id"], error=str(exc))
+        except Exception as exc:  # a bug in one network must not stop the others
+            app.logger.exception("Delivery %s failed unexpectedly", delivery["id"])
+            store.finish_delivery(owner, delivery["id"],
+                                  error=f"The hub hit an unexpected problem ({type(exc).__name__}).")
+        else:
+            store.finish_delivery(owner, delivery["id"], remote_id=remote_id)
+            store.record_post(owner, provider, account_id, remote_id, broadcast["text"])
+
+    @app.route("/compose", methods=["GET", "POST"])
+    @login_required
+    def compose_many():
+        profiles = [c for c in store.list_connections(g.account["id"]) if c["provider"] != tiktok.NAME]
+        for conn in profiles:
+            conn["label"] = NETWORKS[conn["provider"]].LABEL
+            conn["key"] = f"{conn['provider']}:{conn['account_id']}"
+        chosen = set(request.form.getlist("to"))
+        targets = [c for c in profiles if c["key"] in chosen]
+        text = request.form.get("text", "").strip()
+        image_url = request.form.get("image_url", "").strip()
+        step = request.form.get("step", "write")
+        problem, ticket = None, request.form.get("ticket", "")
+        if request.method == "POST":
+            problem = check_post(text, image_url, targets)
+            if problem:
+                step = "write"
+            elif step == "publish" and re.fullmatch(r"[\w-]{20,64}", ticket):
+                broadcast, created = store.create_broadcast(g.account["id"], ticket, text, image_url, targets)
+                if created:
+                    saved = store.get_broadcast(g.account["id"], broadcast)
+                    for delivery in saved["deliveries"]:
+                        claimed = store.claim_delivery(g.account["id"], delivery["id"])
+                        if claimed:
+                            deliver(saved, claimed)
+                return redirect(url_for("sent", broadcast=broadcast))
+            elif step == "edit":
+                step = "write"
+            else:
+                step, ticket = "review", secrets.token_urlsafe(24)
+        skipped = [t for t in targets if image_url and t["provider"] in TEXT_ONLY]
+        return render_template("compose_many.html", profiles=profiles, chosen=chosen, targets=targets,
+                               text=text, image_url=image_url, step=step, problem=problem,
+                               ticket=ticket, skipped=skipped,
+                               has_x=any(t["provider"] == "x" for t in (targets or profiles)))
+
+    @app.get("/sent/<int:broadcast>")
+    @login_required
+    def sent(broadcast):
+        found = store.get_broadcast(g.account["id"], broadcast)
+        if found is None:
+            abort(404)
+        now = int(time.time())
+        for delivery in found["deliveries"]:
+            network = NETWORKS.get(delivery["provider"])
+            delivery["label"] = network.LABEL if network else delivery["provider"]
+            delivery["stuck"] = (delivery["status"] == SENDING
+                                 and now - delivery["updated_at"] > STUCK_AFTER)
+        return render_template("sent.html", broadcast=found,
+                               done=sum(d["status"] == "sent" for d in found["deliveries"]))
+
+    @app.post("/sent/<int:broadcast>/retry/<int:delivery>")
+    @login_required
+    def retry(broadcast, delivery):
+        found = store.get_broadcast(g.account["id"], broadcast)
+        if found is None or delivery not in [d["id"] for d in found["deliveries"]]:
+            abort(404)
+        # A delivery stuck mid-send is only taken when the person ticked that they checked.
+        checked = request.form.get("checked") == "yes"
+        claimed = store.claim_delivery(g.account["id"], delivery,
+                                       allow_stuck_before=int(time.time()) - STUCK_AFTER if checked else None)
+        if claimed is None:
+            flash("That one is already sent or being sent. Nothing was sent again.")
+        else:
+            deliver(found, claimed)
+        return redirect(url_for("sent", broadcast=broadcast))
 
     # ---- test post: write, review, then publish ------------------------
     @app.route("/post/<provider>/<account_id>", methods=["GET", "POST"])

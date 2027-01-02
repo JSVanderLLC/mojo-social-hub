@@ -48,7 +48,41 @@ CREATE TABLE IF NOT EXISTS posts (
     text         TEXT NOT NULL,
     created_at   INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS broadcasts (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    owner        INTEGER NOT NULL,
+    ticket       TEXT NOT NULL UNIQUE,
+    text         TEXT NOT NULL,
+    image_url    TEXT NOT NULL DEFAULT '',
+    created_at   INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS deliveries (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    broadcast    INTEGER NOT NULL,
+    owner        INTEGER NOT NULL,
+    provider     TEXT NOT NULL,
+    account_id   TEXT NOT NULL,
+    account_name TEXT NOT NULL,
+    status       TEXT NOT NULL DEFAULT 'pending',
+    remote_id    TEXT,
+    error        TEXT,
+    tries        INTEGER NOT NULL DEFAULT 0,
+    updated_at   INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS attempts (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    delivery     INTEGER NOT NULL,
+    owner        INTEGER NOT NULL,
+    ok           INTEGER NOT NULL,
+    detail       TEXT NOT NULL DEFAULT '',
+    at           INTEGER NOT NULL
+);
 """
+
+# A delivery is 'pending' until the hub starts on it, 'sending' while the network is
+# being called, then 'sent' or 'failed'. One left at 'sending' means the hub stopped
+# mid-call and cannot know whether the network took the post.
+PENDING, SENDING, SENT, FAILED = "pending", "sending", "sent", "failed"
 
 
 def _digest(token):
@@ -131,6 +165,8 @@ class Store:
         with closing(self._connect()) as db, db:
             db.execute("DELETE FROM connections WHERE owner=?", (account,))
             db.execute("DELETE FROM posts WHERE owner=?", (account,))
+            for table in ("attempts", "deliveries", "broadcasts"):
+                db.execute(f"DELETE FROM {table} WHERE owner=?", (account,))
             db.execute("DELETE FROM links WHERE reset_account=?", (account,))
             db.execute("DELETE FROM accounts WHERE id=?", (account,))
 
@@ -212,4 +248,84 @@ class Store:
             rows = db.execute(
                 "SELECT * FROM posts WHERE owner=? ORDER BY created_at DESC, id DESC LIMIT ?", (owner, limit)
             ).fetchall()
+        return [dict(row) for row in rows]
+
+    # ---- one post sent to several profiles --------------------------------
+    def create_broadcast(self, owner, ticket, text, image_url, targets):
+        """Store a post and one pending delivery per profile. Returns (id, created).
+
+        The ticket is made when the review page is shown, so pressing Publish twice,
+        or reloading, finds the first broadcast instead of sending everything again.
+        """
+        now = int(time.time())
+        with closing(self._connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            old = db.execute("SELECT id FROM broadcasts WHERE owner=? AND ticket=?",
+                             (owner, ticket)).fetchone()
+            if old:
+                return old["id"], False
+            broadcast = db.execute(
+                "INSERT INTO broadcasts (owner, ticket, text, image_url, created_at) VALUES (?, ?, ?, ?, ?)",
+                (owner, ticket, text, image_url or "", now)).lastrowid
+            for target in targets:
+                db.execute(
+                    "INSERT INTO deliveries (broadcast, owner, provider, account_id, account_name, updated_at)"
+                    " VALUES (?, ?, ?, ?, ?, ?)",
+                    (broadcast, owner, target["provider"], str(target["account_id"]),
+                     target["account_name"], now))
+            return broadcast, True
+
+    def get_broadcast(self, owner, broadcast):
+        found = self._one("SELECT * FROM broadcasts WHERE owner=? AND id=?", (owner, broadcast))
+        if found is None:
+            return None
+        with closing(self._connect()) as db:
+            rows = db.execute("SELECT * FROM deliveries WHERE owner=? AND broadcast=? ORDER BY id",
+                              (owner, broadcast)).fetchall()
+        found["deliveries"] = [dict(row) for row in rows]
+        return found
+
+    def list_broadcasts(self, owner, limit=10):
+        with closing(self._connect()) as db:
+            rows = db.execute(
+                "SELECT b.id, b.text, b.created_at, COUNT(d.id) AS total,"
+                " COALESCE(SUM(d.status='sent'), 0) AS sent"
+                " FROM broadcasts b LEFT JOIN deliveries d ON d.broadcast=b.id"
+                " WHERE b.owner=? GROUP BY b.id ORDER BY b.created_at DESC, b.id DESC LIMIT ?",
+                (owner, limit)).fetchall()
+        return [dict(row) for row in rows]
+
+    def claim_delivery(self, owner, delivery, allow_stuck_before=None):
+        """Mark a delivery as being sent, and return it. None if it is not there to take.
+
+        Only one caller can win, so a double click cannot post twice. A delivery
+        already sent is never taken. One stuck at 'sending' is taken only when
+        allow_stuck_before is given and it has sat untouched since before then.
+        """
+        now = int(time.time())
+        with closing(self._connect()) as db, db:
+            row = db.execute(
+                "UPDATE deliveries SET status='sending', tries=tries+1, updated_at=?"
+                " WHERE id=? AND owner=? AND (status IN ('pending', 'failed')"
+                " OR (status='sending' AND updated_at<?)) RETURNING *",
+                (now, delivery, owner, allow_stuck_before if allow_stuck_before is not None else -1),
+            ).fetchone()
+        return dict(row) if row else None
+
+    def finish_delivery(self, owner, delivery, remote_id=None, error=None):
+        """Record how one try ended. A remote_id means the network took the post."""
+        ok = remote_id is not None
+        now = int(time.time())
+        with closing(self._connect()) as db, db:
+            db.execute(
+                "UPDATE deliveries SET status=?, remote_id=?, error=?, updated_at=? WHERE id=? AND owner=?",
+                (SENT if ok else FAILED, str(remote_id) if ok else None,
+                 None if ok else (error or "")[:500], now, delivery, owner))
+            db.execute("INSERT INTO attempts (delivery, owner, ok, detail, at) VALUES (?, ?, ?, ?, ?)",
+                       (delivery, owner, int(ok), str(remote_id) if ok else (error or "")[:500], now))
+
+    def list_attempts(self, owner, delivery):
+        with closing(self._connect()) as db:
+            rows = db.execute("SELECT ok, detail, at FROM attempts WHERE owner=? AND delivery=? ORDER BY id",
+                              (owner, delivery)).fetchall()
         return [dict(row) for row in rows]
