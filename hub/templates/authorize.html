@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block body %}
+<h2>Let {{ client.name }} use your hub?</h2>
+<p>An app calling itself <strong>{{ client.name }}</strong> wants to work with {{ 'the owner account' if g.is_owner else g.account.business }}. After you decide, you are sent back to <code>{{ host }}</code>.</p>
+{% if loopback %}<div class="flash problem">This request returns to a program on this computer, not to a website. Only continue if you just started connecting an assistant yourself.</div>{% endif %}
+<p class="muted">The hub cannot check who is behind the name. Only allow this if you just added the hub to an assistant yourself.</p>
+<form method="post">
+  <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+  {% for key, value in fields.items() %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}
+  <p>It will be able to see your connected profiles and your posts, and prepare posts for them. Choose what else:</p>
+  <div class="card"><label><input type="radio" name="level" value="drafts" checked> <strong>Prepare posts only.</strong> Nothing is published until you press Publish in the hub.</label></div>
+  <div class="card"><label><input type="radio" name="level" value="publish"> <strong>Prepare and publish.</strong> It can publish a post it prepared, when you tell it to in the chat. Posts are public.</label></div>
+  <p class="muted">It never sees your passwords or the keys to your social accounts. You can remove it from the hub's home page at any time.</p>
+  <div class="row" style="justify-content:flex-start">
+    <button class="primary" name="decision" value="allow">Allow</button>
+    <button name="decision" value="deny">Don't allow</button>
+  </div>
+</form>
+{% endblock %}

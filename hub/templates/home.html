@@ -1,5 +1,14 @@
 {% extends "base.html" %}
 {% block body %}
+{% if can_compose %}
+<h2>Post</h2>
+<p><a class="button primary" href="{{ url_for('compose_many') }}">Write a post</a> <span class="muted">One post, sent to every profile you tick.</span></p>
+{% for item in broadcasts %}
+<div class="card"><div class="row"><span>{{ 'Draft, not sent' if item.sent == 0 else item.sent ~ ' of ' ~ item.total ~ ' sent' }}</span><a class="button" href="{{ url_for('sent', broadcast=item.id) }}">{{ 'Review' if item.sent == 0 else 'See results' }}</a></div>
+  <blockquote>{{ item.text }}</blockquote></div>
+{% endfor %}
+{% endif %}
+
 <h2>Connect an account</h2>
 {% for item in sign_ins %}
 <div class="card">
@@ -12,15 +21,6 @@
   {% if g.is_owner %}<div class="muted">Callback address to register with the network: <code>{{ item.callback }}</code></div>{% endif %}
 </div>
 {% endfor %}
-
-{% if can_compose %}
-<h2>Post</h2>
-<p><a class="button" href="{{ url_for('compose_many') }}">Write a post for several profiles</a></p>
-{% for item in broadcasts %}
-<div class="card"><div class="row"><span>{{ item.sent }} of {{ item.total }} sent</span><a class="button" href="{{ url_for('sent', broadcast=item.id) }}">See results</a></div>
-  <blockquote>{{ item.text }}</blockquote></div>
-{% endfor %}
-{% endif %}
 
 <h2>Connected accounts</h2>
 {% for conn in connections %}
@@ -49,5 +49,13 @@
   <blockquote>{{ post.text }}</blockquote>
 </div>
 {% else %}<p class="muted">No posts yet.</p>{% endfor %}
+<h2>Use the hub from Claude or ChatGPT</h2>
+<p class="muted">Add this address as a custom connector in the assistant: <code>{{ mcp_url }}</code><br>It then asks you to sign in here and choose what it may do. By default it can only prepare posts for you to publish.</p>
+{% for item in assistants %}
+<div class="card"><div class="row">
+  <div><strong>{{ item.client_name }}</strong><div class="muted">{{ 'Can publish posts it prepared' if item.can_publish else 'Can prepare posts only' }}{% if item.last_used_at %} &middot; last used {{ ((now - item.last_used_at) // 86400) }} days ago{% endif %}</div></div>
+  <form method="post" action="{{ url_for('remove_assistant', grant=item.id) }}"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><button>Remove</button></form>
+</div></div>
+{% else %}<p class="muted">No assistant connected.</p>{% endfor %}
 {% if not g.is_owner %}<p><a class="muted" href="{{ url_for('delete_account') }}">Delete my account</a></p>{% endif %}
 {% endblock %}
