@@ -1,30 +1,31 @@
 {% extends "base.html" %}
 {% block body %}
-<h2>{{ done }} of {{ broadcast.deliveries|length }} sent</h2>
+<h2>{% if untouched and broadcast.send_at %}Scheduled for {{ broadcast.send_at|when }}{% elif untouched %}Draft, not sent{% else %}{{ done }} of {{ broadcast.deliveries|length }} sent{% endif %}</h2>
 <blockquote>{{ broadcast.text }}</blockquote>
 {% if broadcast.image_url %}<p class="muted">Picture: <code>{{ broadcast.image_url }}</code></p>{% endif %}
 {% if waiting > 1 or (waiting and done == 0) %}
 <div class="row" style="justify-content:flex-start">
   <form method="post" action="{{ url_for('publish_rest', broadcast=broadcast.id) }}"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><button class="primary">{{ 'Publish now' if untouched else 'Send the rest' }}</button></form>
-  {% if untouched %}<form method="post" action="{{ url_for('discard', broadcast=broadcast.id) }}"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><button>Discard</button></form>{% endif %}
+  {% if untouched %}<form method="post" action="{{ url_for('discard', broadcast=broadcast.id) }}"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><button>{{ 'Cancel and discard' if broadcast.send_at else 'Discard' }}</button></form>{% endif %}
 </div>
-{% if untouched %}<p class="muted">This is exactly what will be published. Nothing has been sent yet.</p>{% endif %}
+{% if untouched %}<p class="muted">This is exactly what will be published. Nothing has been sent yet.{% if broadcast.send_at %} The hub sends it by itself at the scheduled time.{% endif %}</p>{% endif %}
 {% endif %}
 {% for delivery in broadcast.deliveries %}
 <div class="card">
   <div class="row">
     <div><strong>{{ delivery.label }}</strong> {{ delivery.account_name }}
+      {% if delivery.text %}<blockquote>{{ delivery.text }}</blockquote>{% endif %}
       {% if delivery.status == 'sent' %}<div class="muted">Sent.</div>
       {% elif delivery.status == 'failed' %}<div class="flash problem">Not sent. {{ delivery.error }}</div>
       {% elif delivery.stuck %}<div class="flash problem">The hub stopped while sending this one, so it may or may not be on {{ delivery.label }}. Look at the profile before sending again.</div>
       {% elif delivery.status == 'sending' %}<div class="muted">Sending now. Reload this page in a moment.</div>
-      {% else %}<div class="muted">Not sent yet.</div>{% endif %}
+      {% else %}<div class="muted">{{ 'Waiting for its time.' if broadcast.send_at else 'Not sent yet.' }}</div>{% endif %}
     </div>
     {% if delivery.status in ('failed', 'pending') or delivery.stuck %}
     <form method="post" action="{{ url_for('retry', broadcast=broadcast.id, delivery=delivery.id) }}">
       <input type="hidden" name="csrf" value="{{ csrf_token() }}">
       {% if delivery.stuck %}<label class="muted"><input type="checkbox" name="checked" value="yes" required> I looked and it is not there</label>{% endif %}
-      <button class="primary">{{ 'Send' if delivery.status == 'pending' else 'Try again' }}</button>
+      <button{% if delivery.status != 'pending' %} class="primary"{% endif %}>{{ 'Send this one now' if delivery.status == 'pending' else 'Try again' }}</button>
     </form>
     {% endif %}
   </div>

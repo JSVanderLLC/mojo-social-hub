@@ -4,7 +4,10 @@ import os
 import re
 import secrets
 import sqlite3
+import threading
 import time
+from datetime import datetime
+from zoneinfo import ZoneInfo
 from functools import wraps
 
 from flask import (Flask, abort, flash, g, redirect, render_template, request,
@@ -26,6 +29,8 @@ NEEDS_PICTURE = ("instagram",)
 NO_CSRF = ("mcp", "oauth_register", "oauth_token")  # called by apps with a token or a one-time code, not by a browser form
 STUCK_AFTER = 120  # seconds before a delivery left mid-send may be tried again
 MAX_TARGETS = 20
+LATE_LIMIT = 3600  # a scheduled post this many seconds overdue is not sent
+SCHEDULER_EVERY = 20  # seconds between looks for posts that have come due
 
 
 def create_app(config=None, http=None):
@@ -119,18 +124,19 @@ def create_app(config=None, http=None):
         )
         return response
 
-    def load_connection(provider, account_id):
+    def load_connection(provider, account_id, owner=None):
         """Fetch a connection and renew its token first if it is about to lapse."""
+        owner = owner or g.account["id"]
         network = NETWORKS.get(provider)
         if network is None:
             abort(404)
-        conn = store.get_connection(g.account["id"], provider, account_id)
+        conn = store.get_connection(owner, provider, account_id)
         if conn is None:
             abort(404)
         fresh = network.refresh(cfg, conn, session=http)
         if fresh:
             secrets_, expires_at = fresh
-            store.save_connection(g.account["id"], provider, account_id, conn["account_name"], secrets_, expires_at)
+            store.save_connection(owner, provider, account_id, conn["account_name"], secrets_, expires_at)
             conn["secrets"], conn["expires_at"] = secrets_, expires_at
         return network, conn
 
@@ -378,25 +384,50 @@ def create_app(config=None, http=None):
             return "The picture address must start with https://."
         for target in targets:
             network = NETWORKS[target["provider"]]
-            if len(text) > network.MAX_CHARS:
-                return (f"{network.LABEL} allows {network.MAX_CHARS} characters. This is {len(text)}."
+            words = target.get("text") or text
+            if len(words) > network.MAX_CHARS:
+                return (f"{network.LABEL} allows {network.MAX_CHARS} characters. This is {len(words)}."
                         f" Shorten it, or leave {target['account_name']} out.")
             if target["provider"] in NEEDS_PICTURE and not image_url:
                 return (f"{network.LABEL} posts need a picture. Give the public web address of a JPEG,"
                         f" or leave {target['account_name']} out.")
         return None
 
+    zone = ZoneInfo(cfg.timezone)
+
+    def parse_when(value):
+        """Read a date and time typed in the hub's time zone. Returns seconds, or raises ValueError."""
+        try:
+            moment = datetime.fromisoformat(value.strip())
+        except ValueError:
+            raise ValueError("That date and time could not be read.") from None
+        if moment.tzinfo is None:
+            moment = moment.replace(tzinfo=zone)
+        at = int(moment.timestamp())
+        if at < time.time() + 60:
+            raise ValueError("Pick a time at least a minute from now.")
+        if at > time.time() + 366 * 86400:
+            raise ValueError("Pick a time within the next year.")
+        return at
+
+    def show_when(at):
+        moment = datetime.fromtimestamp(at, zone)
+        return f"{moment:%a %b} {moment.day}, {moment.year} at {moment.hour % 12 or 12}:{moment:%M %p %Z}"
+
+    app.jinja_env.filters["when"] = show_when
+
     def deliver(broadcast, delivery):
         """Send one claimed delivery and record how it ended. Never raises."""
-        owner = g.account["id"]
+        owner = delivery["owner"]
         provider, account_id = delivery["provider"], delivery["account_id"]
         network = NETWORKS.get(provider)
+        text = delivery.get("text") or broadcast["text"]
         try:
             if network is None or store.get_connection(owner, provider, account_id) is None:
                 raise ProviderError("This profile is no longer connected. Connect it again, then retry.")
-            network, conn = load_connection(provider, account_id)
+            network, conn = load_connection(provider, account_id, owner)
             picture = None if provider in TEXT_ONLY else (broadcast["image_url"] or None)
-            remote_id = network.post_text(cfg, conn, broadcast["text"], picture, session=http)
+            remote_id = network.post_text(cfg, conn, text, picture, session=http)
         except ProviderError as exc:
             store.finish_delivery(owner, delivery["id"], error=str(exc))
         except Exception as exc:  # a bug in one network must not stop the others
@@ -405,7 +436,38 @@ def create_app(config=None, http=None):
                                   error=f"The hub hit an unexpected problem ({type(exc).__name__}).")
         else:
             store.finish_delivery(owner, delivery["id"], remote_id=remote_id)
-            store.record_post(owner, provider, account_id, remote_id, broadcast["text"])
+            store.record_post(owner, provider, account_id, remote_id, text)
+
+    def send_due():
+        """Send every scheduled delivery whose time has come. Returns how many it took."""
+        now, taken = int(time.time()), 0
+        for due in store.due_deliveries(now):
+            claimed = store.claim_delivery(due["owner"], due["id"])
+            if claimed is None:
+                continue  # someone pressed Publish now, or another look got there first
+            taken += 1
+            if now - due["send_at"] > LATE_LIMIT:
+                store.finish_delivery(due["owner"], due["id"], error=(
+                    "The hub was not running at the scheduled time, so this was not sent."
+                    " Press Try again to send it now."))
+                continue
+            deliver(store.get_broadcast(due["owner"], due["broadcast"]), claimed)
+        return taken
+
+    app.extensions["hub_send_due"] = send_due
+
+    cfg_every = 0.2 if app.testing or http is not None else SCHEDULER_EVERY
+
+    def scheduler_loop():
+        while True:
+            try:
+                send_due()
+            except Exception:
+                app.logger.exception("The scheduler hit a problem and will look again")
+            time.sleep(cfg_every)
+
+    if cfg.scheduler:
+        threading.Thread(target=scheduler_loop, name="hub-scheduler", daemon=True).start()
 
     @app.route("/compose", methods=["GET", "POST"])
     @login_required
@@ -416,17 +478,26 @@ def create_app(config=None, http=None):
             conn["key"] = f"{conn['provider']}:{conn['account_id']}"
         chosen = set(request.form.getlist("to"))
         targets = [c for c in profiles if c["key"] in chosen]
+        for conn in profiles:
+            conn["text"] = request.form.get(f"caption:{conn['key']}", "").strip()
         text = request.form.get("text", "").strip()
         image_url = request.form.get("image_url", "").strip()
+        when = request.form.get("when", "").strip()
         step = request.form.get("step", "write")
-        problem, ticket = None, request.form.get("ticket", "")
+        problem, ticket, send_at = None, request.form.get("ticket", ""), None
         if request.method == "POST":
             problem = check_post(text, image_url, targets)
+            if not problem and when:
+                try:
+                    send_at = parse_when(when)
+                except ValueError as exc:
+                    problem = str(exc)
             if problem:
                 step = "write"
             elif step == "publish" and re.fullmatch(r"[\w-]{20,64}", ticket):
-                broadcast, created = store.create_broadcast(g.account["id"], ticket, text, image_url, targets)
-                if created:
+                broadcast, created = store.create_broadcast(g.account["id"], ticket, text, image_url,
+                                                            targets, send_at)
+                if created and send_at is None:
                     saved = store.get_broadcast(g.account["id"], broadcast)
                     for delivery in saved["deliveries"]:
                         claimed = store.claim_delivery(g.account["id"], delivery["id"])
@@ -440,7 +511,8 @@ def create_app(config=None, http=None):
         skipped = [t for t in targets if image_url and t["provider"] in TEXT_ONLY]
         return render_template("compose_many.html", profiles=profiles, chosen=chosen, targets=targets,
                                text=text, image_url=image_url, step=step, problem=problem,
-                               ticket=ticket, skipped=skipped,
+                               ticket=ticket, skipped=skipped, when=when, send_at=send_at,
+                               zone_name=cfg.timezone.split("/")[-1].replace("_", " "),
                                has_x=any(t["provider"] == "x" for t in (targets or profiles)))
 
     @app.get("/sent/<int:broadcast>")
@@ -480,7 +552,7 @@ def create_app(config=None, http=None):
         if store.get_broadcast(g.account["id"], broadcast) is None:
             abort(404)
         if store.discard_broadcast(g.account["id"], broadcast):
-            flash("Draft discarded. Nothing was sent.")
+            flash("Discarded. Nothing was sent.")
             return redirect(url_for("home"))
         flash("This one has already gone to a profile, so it stays in the list.")
         return redirect(url_for("sent", broadcast=broadcast))
@@ -502,7 +574,8 @@ def create_app(config=None, http=None):
         return redirect(url_for("sent", broadcast=broadcast))
 
     assistant.install(app, store, cfg, check_post=check_post, deliver=deliver,
-                      text_only=TEXT_ONLY, needs_picture=NEEDS_PICTURE)
+                      text_only=TEXT_ONLY, needs_picture=NEEDS_PICTURE,
+                      parse_when=parse_when, show_when=show_when)
 
     # ---- test post: write, review, then publish ------------------------
     @app.route("/post/<provider>/<account_id>", methods=["GET", "POST"])

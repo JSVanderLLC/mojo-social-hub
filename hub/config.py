@@ -23,6 +23,8 @@ class Config:
     linkedin_client_secret: str = ""
     customer_networks: tuple = ("tiktok",)
     contact_email: str = ""
+    timezone: str = "America/New_York"
+    scheduler: bool = False
 
     @classmethod
     def from_env(cls, env=None):
@@ -51,6 +53,8 @@ class Config:
             customer_networks=tuple(n.strip() for n in get("HUB_CUSTOMER_NETWORKS", "tiktok").split(",")
                                     if n.strip()),
             contact_email=get("HUB_CONTACT_EMAIL"),
+            timezone=get("HUB_TIMEZONE", "America/New_York"),
+            scheduler=get("HUB_SCHEDULER", "on").lower() not in ("off", "0", "no", "false"),
         )
 
     def missing_required(self):

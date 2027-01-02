@@ -22,6 +22,13 @@ network really gives before the library, composer and calendar are built on top.
   A delivery the hub was cut off from mid-send is never resent until you tick that
   you looked at the profile. Sending happens while the page loads; there is no
   background worker or scheduling yet.
+- **Scheduling.** Give a date and time in the composer and the hub sends the post
+  by itself. Times are read in `HUB_TIMEZONE`. A thread inside the web process
+  looks for due posts every 20 seconds (`HUB_SCHEDULER=off` stops it), so run one
+  Gunicorn worker. A post more than an hour overdue (the hub was down) is marked
+  failed instead of sent late, and a failure is never retried automatically.
+  Each profile can have its own caption. The assistant tools can schedule and
+  cancel too, but only on a connection allowed to publish.
 - **Use the hub from Claude or ChatGPT.** Add `https://hub.mojosystems.io/mcp` as a
   custom connector. The assistant sends you to the hub to sign in and approve it.
   By default it can only prepare posts, which you publish in the hub; tick
@@ -97,5 +104,5 @@ be read and every account has to be connected again.
     hub/app.py            pages and the sign-in flow
     hub/store.py          database and token encryption
     hub/providers/        one module per network
-    tests/                101 tests against stand-in networks
+    tests/                113 tests against stand-in networks
     deploy/               systemd unit and nginx site

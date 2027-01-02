@@ -95,6 +95,9 @@ TOOLS = [
                              "description": "Profile values from list_profiles."},
                 "image_url": {"type": "string",
                               "description": "Optional public https address of a JPEG. Instagram needs one."},
+                "captions": {"type": "object", "additionalProperties": {"type": "string"},
+                             "description": "Optional different wording for some profiles: profile value"
+                                            " to the exact words for that profile. Others get 'text'."},
             },
             "required": ["text", "profiles"],
             "additionalProperties": False,
@@ -120,6 +123,39 @@ TOOLS = [
         "annotations": {"readOnlyHint": False, "destructiveHint": True, "openWorldHint": True},
     },
     {
+        "name": "schedule_post",
+        "title": "Schedule a prepared post",
+        "description": (
+            "Set a draft made with draft_post to publish by itself at a date and time. This is a"
+            " commitment to post publicly later, so only call it after the person has seen the exact"
+            " text and said yes to that time. Refused on a drafts-only connection."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "draft_id": {"type": "integer"},
+                "send_at": {"type": "string",
+                            "description": "ISO 8601 date and time, e.g. 2027-01-05T09:00. With no"
+                                           " offset it is read in the hub's time zone (see list_profiles)."},
+            },
+            "required": ["draft_id", "send_at"],
+            "additionalProperties": False,
+        },
+        "annotations": {"readOnlyHint": False, "destructiveHint": True, "openWorldHint": True},
+    },
+    {
+        "name": "cancel_schedule",
+        "title": "Cancel a schedule",
+        "description": "Stop a scheduled post from going out. It stays as a draft. Works only before it is sent.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"draft_id": {"type": "integer"}},
+            "required": ["draft_id"],
+            "additionalProperties": False,
+        },
+        "annotations": {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": False},
+    },
+    {
         "name": "post_status",
         "title": "Check a post",
         "description": "Show a draft or post: its text and, for each profile, whether it was sent.",
@@ -141,7 +177,7 @@ TOOLS = [
 ]
 
 
-def install(app, store, cfg, *, check_post, deliver, text_only, needs_picture):
+def install(app, store, cfg, *, check_post, deliver, text_only, needs_picture, parse_when, show_when):
     resource = f"{cfg.base_url}/mcp"
     metadata_url = f"{cfg.base_url}/.well-known/oauth-protected-resource"
 
@@ -295,11 +331,13 @@ def install(app, store, cfg, *, check_post, deliver, text_only, needs_picture):
         return {
             "draft_id": broadcast["id"], "text": broadcast["text"],
             "image_url": broadcast["image_url"] or None,
+            "scheduled_for": show_when(broadcast["send_at"]) if broadcast.get("send_at") else None,
             "review_link": f"{cfg.base_url}{url_for('sent', broadcast=broadcast['id'])}",
             "profiles": [{
                 "profile": f"{d['provider']}:{d['account_id']}",
                 "network": NETWORKS[d["provider"]].LABEL if d["provider"] in NETWORKS else d["provider"],
                 "name": d["account_name"],
+                **({"text_for_this_profile": d["text"]} if d.get("text") else {}),
                 "status": {"pending": "not sent yet", "sending": "sending, or cut off mid-send",
                            "sent": "sent", "failed": "failed"}[d["status"]],
                 **({"problem": d["error"]} if d["status"] == FAILED else {}),
@@ -315,19 +353,26 @@ def install(app, store, cfg, *, check_post, deliver, text_only, needs_picture):
                 "picture": ("required" if p["provider"] in needs_picture
                             else "not sent here yet" if p["provider"] in text_only else "optional"),
             } for p in profiles_of(owner)],
-                "this_connection_may_publish": bool(grant["can_publish"])}
+                "this_connection_may_publish": bool(grant["can_publish"]),
+                "time_zone": cfg.timezone}
         if name == "draft_post":
             text = args.get("text")
             wanted = args.get("profiles")
             image_url = args.get("image_url") or ""
+            captions = args.get("captions") or {}
             if (not isinstance(text, str) or not isinstance(image_url, str) or not isinstance(wanted, list)
-                    or not all(isinstance(w, str) for w in wanted)):
-                raise ValueError("text must be a string and profiles a list of profile values.")
+                    or not all(isinstance(w, str) for w in wanted) or not isinstance(captions, dict)
+                    or not all(isinstance(c, str) for c in captions.values())):
+                raise ValueError("text must be a string, profiles a list of profile values,"
+                                 " and captions a map of profile value to text.")
+            stray = [c for c in captions if c not in wanted]
+            if stray:
+                raise ValueError("captions names profiles that are not in profiles: " + ", ".join(stray))
             known = {p["key"]: p for p in profiles_of(owner)}
             unknown = [w for w in wanted if w not in known]
             if unknown:
                 raise ValueError("Not connected: " + ", ".join(unknown) + ". Use list_profiles.")
-            targets = [known[w] for w in dict.fromkeys(wanted)]
+            targets = [dict(known[w], text=captions.get(w, "").strip()) for w in dict.fromkeys(wanted)]
             problem = check_post(text.strip(), image_url.strip(), targets)
             if problem:
                 raise ValueError(problem)
@@ -341,7 +386,7 @@ def install(app, store, cfg, *, check_post, deliver, text_only, needs_picture):
                               + ("After their clear yes, call publish_post." if grant["can_publish"]
                                  else "This connection is drafts-only: they publish it at the review link."))
             return result
-        if name in ("publish_post", "post_status"):
+        if name in ("publish_post", "post_status", "schedule_post", "cancel_schedule"):
             draft_id = args.get("draft_id")
             found = store.get_broadcast(owner, draft_id) if isinstance(draft_id, int) else None
             if found is None:
@@ -359,10 +404,25 @@ def install(app, store, cfg, *, check_post, deliver, text_only, needs_picture):
                         if claimed:
                             deliver(found, claimed)
                 found = store.get_broadcast(owner, draft_id)
+            if name == "schedule_post":
+                if not grant["can_publish"]:
+                    raise ValueError("Nothing was scheduled. This connection is drafts-only, so the person"
+                                     " publishes it themselves at " + describe(owner, found)["review_link"])
+                if not isinstance(args.get("send_at"), str):
+                    raise ValueError("send_at must be a date and time like 2027-01-05T09:00.")
+                at = parse_when(args["send_at"])
+                if not store.set_schedule(owner, draft_id, at):
+                    raise ValueError("This post has already gone out or started, so it cannot be scheduled.")
+                found = store.get_broadcast(owner, draft_id)
+            if name == "cancel_schedule":
+                if not store.set_schedule(owner, draft_id, None):
+                    raise ValueError("This post has already gone out or started, so it is too late to cancel.")
+                found = store.get_broadcast(owner, draft_id)
             return describe(owner, found)
         if name == "recent_posts":
             return {"posts": [{
                 "draft_id": b["id"], "text": b["text"], "sent": f"{b['sent']} of {b['total']} profiles",
+                "scheduled_for": show_when(b["send_at"]) if b["send_at"] and not b["sent"] else None,
             } for b in store.list_broadcasts(owner)]}
         raise KeyError(name)
 

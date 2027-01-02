@@ -138,6 +138,9 @@ class Store:
             db.execute("ALTER TABLE posts ADD COLUMN owner INTEGER NOT NULL DEFAULT 1")
         for statement in SCHEMA.split(";"):
             db.execute(statement)
+        for table, column, kind in (("broadcasts", "send_at", "INTEGER"), ("deliveries", "text", "TEXT")):
+            if column not in columns(table):
+                db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
         if rebuild:
             fields = "provider, account_id, account_name, secrets, expires_at, updated_at"
             db.execute(f"INSERT INTO connections (owner, {fields}) SELECT 1, {fields} FROM connections_old")
@@ -290,7 +293,7 @@ class Store:
             db.execute("DELETE FROM broadcasts WHERE owner=? AND id=?", (owner, broadcast))
             return True
 
-    def create_broadcast(self, owner, ticket, text, image_url, targets):
+    def create_broadcast(self, owner, ticket, text, image_url, targets, send_at=None):
         """Store a post and one pending delivery per profile. Returns (id, created).
 
         The ticket is made when the review page is shown, so pressing Publish twice,
@@ -304,14 +307,15 @@ class Store:
             if old:
                 return old["id"], False
             broadcast = db.execute(
-                "INSERT INTO broadcasts (owner, ticket, text, image_url, created_at) VALUES (?, ?, ?, ?, ?)",
-                (owner, ticket, text, image_url or "", now)).lastrowid
+                "INSERT INTO broadcasts (owner, ticket, text, image_url, created_at, send_at)"
+                " VALUES (?, ?, ?, ?, ?, ?)",
+                (owner, ticket, text, image_url or "", now, send_at)).lastrowid
             for target in targets:
                 db.execute(
-                    "INSERT INTO deliveries (broadcast, owner, provider, account_id, account_name, updated_at)"
-                    " VALUES (?, ?, ?, ?, ?, ?)",
+                    "INSERT INTO deliveries (broadcast, owner, provider, account_id, account_name, updated_at, text)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?)",
                     (broadcast, owner, target["provider"], str(target["account_id"]),
-                     target["account_name"], now))
+                     target["account_name"], now, target.get("text") or None))
             return broadcast, True
 
     def get_broadcast(self, owner, broadcast):
@@ -327,11 +331,32 @@ class Store:
     def list_broadcasts(self, owner, limit=10):
         with closing(self._connect()) as db:
             rows = db.execute(
-                "SELECT b.id, b.text, b.created_at, COUNT(d.id) AS total,"
+                "SELECT b.id, b.text, b.created_at, b.send_at, COUNT(d.id) AS total,"
                 " COALESCE(SUM(d.status='sent'), 0) AS sent"
                 " FROM broadcasts b LEFT JOIN deliveries d ON d.broadcast=b.id"
                 " WHERE b.owner=? GROUP BY b.id ORDER BY b.created_at DESC, b.id DESC LIMIT ?",
                 (owner, limit)).fetchall()
+        return [dict(row) for row in rows]
+
+    def set_schedule(self, owner, broadcast, send_at):
+        """Set or clear when a post goes out. False once any profile has it or may have it."""
+        with closing(self._connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            started = db.execute("SELECT 1 FROM deliveries WHERE owner=? AND broadcast=? AND status<>'pending'",
+                                 (owner, broadcast)).fetchone()
+            if started:
+                return False
+            return db.execute("UPDATE broadcasts SET send_at=? WHERE owner=? AND id=?",
+                              (send_at, owner, broadcast)).rowcount == 1
+
+    def due_deliveries(self, now):
+        """Deliveries of scheduled posts whose time has come and that nobody has started on."""
+        with closing(self._connect()) as db:
+            rows = db.execute(
+                "SELECT d.id, d.owner, d.broadcast, b.send_at FROM deliveries d"
+                " JOIN broadcasts b ON b.id=d.broadcast"
+                " WHERE d.status='pending' AND b.send_at IS NOT NULL AND b.send_at<=? ORDER BY b.send_at, d.id",
+                (now,)).fetchall()
         return [dict(row) for row in rows]
 
     def count_recent_broadcasts(self, owner, seconds):
