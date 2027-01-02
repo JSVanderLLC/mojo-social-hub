@@ -2,38 +2,121 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#121312">
 {% if not public %}<meta name="robots" content="noindex">{% endif %}
 <title>{% block title %}Mojo Social Hub{% endblock %}</title>
 <style>
-  :root { color-scheme: light dark; --line: #8884; --muted: #888; --accent: #2f6fed; }
-  body { font: 16px/1.5 system-ui, sans-serif; max-width: 46rem; margin: 0 auto; padding: 1.25rem; }
-  header { display: flex; gap: .8rem; justify-content: space-between; align-items: center; margin-bottom: 1.5rem; }
-  h1 { font-size: 1.25rem; margin: 0; } h2 { font-size: 1.05rem; margin: 2rem 0 .5rem; }
-  .card { border: 1px solid var(--line); border-radius: 10px; padding: .9rem 1rem; margin: .6rem 0; }
-  .row { display: flex; gap: .6rem; align-items: center; justify-content: space-between; flex-wrap: wrap; }
-  .muted { color: var(--muted); font-size: .9rem; } .flash { border-left: 4px solid var(--accent); padding: .5rem .8rem; margin: .6rem 0; background: #8881; }
-  .problem { border-left-color: #c33; }
-  button, .button { font: inherit; padding: .45rem .9rem; border-radius: 8px; border: 1px solid var(--line); background: transparent; color: inherit; cursor: pointer; text-decoration: none; display: inline-block; }
-  button.primary, .button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-  textarea, input[type=password], input[type=url], input[type=email], input[type=text], input[type=datetime-local] { font: inherit; width: 100%; box-sizing: border-box; padding: .6rem; border-radius: 8px; border: 1px solid var(--line); background: transparent; color: inherit; }
-  blockquote { margin: .6rem 0; padding: .6rem .9rem; border-left: 4px solid var(--line); white-space: pre-wrap; overflow-wrap: anywhere; }
-  code { font-size: .85rem; overflow-wrap: anywhere; } form { margin: 0; }
-  footer { margin-top: 3rem; padding-top: 1rem; border-top: 1px solid var(--line); }
+  :root { color-scheme: dark; --canvas: #121312; --surface: #1E201F; --raised: #292C29; --text: #FAF6E9; --muted: #B9BDB6;
+    --action: #FFE67C; --scheduled: #A9CBFF; --success: #87DCAD; --error: #FFAAA2; --rule: #383B38; --boundary: #81867F;
+    --control: 10px; --radius: 16px; --ease: 160ms cubic-bezier(.2,0,0,1);
+    --display: "DIN Alternate", "Avenir Next Condensed", "Arial Narrow", system-ui, sans-serif; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--canvas); color: var(--text); font: 1rem/1.5 system-ui, -apple-system, "Helvetica Neue", sans-serif; overflow-wrap: anywhere; -webkit-text-size-adjust: 100%; }
+  a { color: var(--action); } p { margin: .7rem 0; }
+  h1, h2, h3 { margin: 0; } h2 { font: 700 1.25rem/1.2 var(--display); letter-spacing: -.01em; margin: 2rem 0 .75rem; }
+  .title { font: 700 clamp(1.8rem, 4vw, 2.5rem)/1.1 var(--display); letter-spacing: -.03em; margin: 0 0 .35rem; }
+  .lede { color: var(--muted); margin: 0 0 1.25rem; max-width: 60ch; }
+  .muted { color: var(--muted); font-size: .875rem; }
+  :focus-visible { outline: 3px solid var(--action); outline-offset: 2px; }
+
+  /* frame: top bar and bottom tabs on phones, a rail from 720px, a full sidebar from 1100px */
+  .top { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 16px; padding-top: max(14px, env(safe-area-inset-top)); }
+  .logo { font: 700 1.3rem/1 system-ui, sans-serif; letter-spacing: -.04em; display: inline-flex; align-items: center; gap: 8px; color: var(--text); text-decoration: none; }
+  .logo svg { width: 1.15em; height: auto; fill: var(--action); flex: none; }
+  main { padding: 8px 16px 40px; max-width: 46rem; margin: 0 auto; }
+  .app main { padding-bottom: 104px; max-width: 72rem; }
+  .nav { position: fixed; z-index: 5; left: 0; right: 0; bottom: 0; display: flex; background: #171817f2; border-top: 1px solid var(--rule); padding: 6px 6px max(6px, env(safe-area-inset-bottom)); }
+  .nav a { flex: 1; min-width: 0; min-height: 52px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; color: var(--muted); text-decoration: none; font-size: .6875rem; font-weight: 600; border-radius: var(--control); }
+  .nav svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+  .nav a[aria-current] { color: var(--action); }
+  .nav .logo svg { fill: var(--action); stroke: none; width: 1.15em; height: auto; }
+  .nav a.write span.dot { width: 42px; height: 42px; border-radius: 50%; background: var(--action); color: var(--canvas); display: grid; place-items: center; margin-top: -2px; }
+  .nav a.write { color: var(--text); } .nav a.write b { display: none; }
+  .nav .logo, .nav .foot { display: none; }
+  @media (min-width: 720px) {
+    .app .top { display: none; }
+    .nav { top: 0; right: auto; width: 84px; flex-direction: column; gap: 6px; border-top: 0; border-right: 1px solid var(--rule); padding: 20px 10px; background: var(--canvas); }
+    .nav a { flex: none; min-height: 58px; }
+    .nav a[aria-current] { background: #302E21; }
+    .nav .logo { display: flex; justify-content: center; min-height: 40px; margin-bottom: 14px; font-size: 1.5rem; } .nav .logo b { display: none; }
+    .nav a.write { order: -1; margin-bottom: 8px; } .nav .logo { order: -2; }
+    .nav .foot { display: block; margin-top: auto; }
+    .nav .foot button { width: 100%; min-height: 44px; padding: 6px; font-size: .6875rem; background: transparent; color: var(--muted); }
+    .app main { margin: 0 0 0 84px; padding: 36px clamp(24px, 4vw, 56px) 64px; } .cta { display: none; }
+  }
+  @media (min-width: 1100px) {
+    .nav { width: 232px; padding: 28px 16px; }
+    .nav .logo { justify-content: flex-start; padding-left: 12px; margin-bottom: 22px; } .nav .logo b { display: inline; font-size: 1.15rem; }
+    .nav a { flex-direction: row; justify-content: flex-start; gap: 14px; padding: 0 12px; min-height: 48px; font-size: .9375rem; }
+    .nav a.write { background: var(--action); color: var(--canvas); justify-content: center; margin-bottom: 14px; }
+    .nav a.write span.dot { width: auto; height: auto; background: none; margin: 0; } .nav a.write b { display: inline; }
+    .nav .foot button { font-size: .875rem; text-align: left; padding: 6px 12px; justify-content: flex-start; }
+    .app main { margin-left: 232px; }
+  }
+
+  /* pieces */
+  .card { border: 1px solid var(--rule); background: var(--surface); border-radius: var(--radius); padding: 14px 16px; margin: 10px 0; min-width: 0; }
+  .row { display: flex; gap: 10px 12px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+  .start { justify-content: flex-start; } .fill { flex: 1 1 6rem; min-width: 0; }
+  .grid { display: grid; gap: 0 28px; grid-template-columns: minmax(0, 1fr); align-items: start; }
+  @media (min-width: 1100px) { .grid { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); } .grid.even { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  .grid > div > h2:first-child { margin-top: 1.25rem; }
+  .tiles { display: grid; gap: 10px; grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 0 0 6px; }
+  @media (min-width: 720px) { .tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+  .tile { border: 1px solid var(--rule); background: var(--surface); border-radius: var(--radius); padding: 14px 16px; color: inherit; text-decoration: none; display: block; }
+  .tile b { display: block; font: 700 2rem/1.1 var(--display); letter-spacing: -.02em; } .tile span { color: var(--muted); font-size: .8125rem; }
+  .chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 99px; font-size: .8125rem; font-weight: 600; background: var(--raised); color: var(--muted); white-space: nowrap; }
+  .chip.good { color: var(--success); } .chip.bad { color: var(--error); } .chip.planned { color: var(--scheduled); } .chip.draft { color: var(--action); }
+  .net { width: 36px; height: 36px; flex: none; border-radius: 50%; display: grid; place-items: center; font-size: .75rem; font-weight: 700; background: var(--raised); color: var(--text); }
+  .net.x { background: #3A3D3A; } .net.facebook { background: #27406B; } .net.instagram { background: #6B2A4B; } .net.linkedin { background: #1F4F66; } .net.threads { background: #4A4036; } .net.tiktok { background: #274332; }
+  .who { display: flex; align-items: center; gap: 12px; min-width: 0; } .who strong, .pick strong { display: block; line-height: 1.3; }
+  .flash { border: 1px solid var(--rule); border-left: 4px solid var(--action); border-radius: var(--control); padding: 10px 14px; margin: 10px 0; background: var(--surface); }
+  .problem { border-left-color: var(--error); color: var(--error); }
+  button, .button { font: inherit; font-weight: 650; min-height: 44px; padding: 9px 16px; border-radius: var(--control); border: 0; background: var(--raised); color: var(--text); cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; justify-content: center; gap: 8px; text-align: center; touch-action: manipulation; transition: filter var(--ease), transform var(--ease); }
+  button.primary, .button.primary { background: var(--action); color: var(--canvas); }
+  button.quiet, .button.quiet { background: transparent; color: var(--muted); }
+  .big { min-height: 52px; padding: 12px 22px; font-size: 1.0625rem; }
+  @media (hover: hover) { button:hover, .button:hover { filter: brightness(1.13); } }
+  button:active { transform: scale(.98); }
+  label { font-weight: 600; display: block; }
+  textarea, input[type=password], input[type=url], input[type=email], input[type=text], input[type=datetime-local] { display: block; font: inherit; font-size: 1rem; font-weight: 400; width: 100%; min-height: 46px; margin-top: 6px; padding: 11px; border-radius: var(--control); border: 1px solid var(--boundary); background: var(--canvas); color: var(--text); }
+  textarea { resize: vertical; } input[type=file] { display: block; margin-top: 8px; max-width: 100%; }
+  input[type=checkbox], input[type=radio] { width: 21px; height: 21px; flex: none; accent-color: var(--action); margin: 0; }
+  .pick { display: flex; align-items: center; gap: 12px; cursor: pointer; }
+  .card:has(> .pick :checked) { border-color: var(--action); }
+  details summary { cursor: pointer; padding: 10px 0 2px; } details summary:hover { color: var(--text); }
+  blockquote { margin: 10px 0; padding: 10px 14px; border-left: 3px solid var(--boundary); background: var(--canvas); border-radius: 0 var(--control) var(--control) 0; white-space: pre-wrap; }
+  .clip { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  code { font-size: .8125rem; background: var(--raised); padding: 2px 6px; border-radius: 6px; } form { margin: 0; }
+  .empty { border: 1px dashed var(--rule); border-radius: var(--radius); padding: 18px 16px; color: var(--muted); margin: 10px 0; }
+  footer { margin-top: 3rem; padding-top: 1rem; border-top: 1px solid var(--rule); } footer a { color: var(--muted); }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 </style>
 {% block head %}{% endblock %}
 </head>
-<body>
-<header>
-  <h1><a href="{{ url_for('home' if g.account else 'landing') }}" style="color:inherit;text-decoration:none">Mojo Social Hub</a></h1>
-  {% if g.account %}
-  <div class="row">{% if g.is_owner %}<a class="button" href="{{ url_for('customers') }}">Customers</a>{% else %}<span class="muted">{{ g.account.business }}</span>{% endif %}
-  <form method="post" action="{{ url_for('logout') }}"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><button>Sign out</button></form></div>
-  {% else %}<a class="button" href="{{ url_for('login') }}">Sign in</a>
-  {% endif %}
+{% set mark %}<svg viewBox="0 0 123 100" aria-hidden="true"><path d="M0 100 41 0H74L33 100ZM49 100 90 0H123L82 100Z"/></svg>{% endset %}
+<body{% if g.account %} class="app"{% endif %}>
+<header class="top">
+  <a class="logo" href="{{ url_for('home' if g.account else 'landing') }}">{{ mark }}<b>Mojo Social Hub</b></a>
+  {% if g.account %}{% if not g.is_owner %}<span class="muted">{{ g.account.business }}</span>{% endif %}
+  {% else %}<a class="button" href="{{ url_for('login') }}">Sign in</a>{% endif %}
 </header>
+{% if g.account %}
+<nav class="nav" aria-label="Main">
+  <a class="logo" href="{{ url_for('home') }}" aria-label="Mojo Social Hub">{{ mark }}<b>Social Hub</b></a>
+  <a href="{{ url_for('home') }}"{% if nav == 'home' %} aria-current="page"{% endif %}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11 12 4l8 7v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z"/></svg>Home</a>
+  <a href="{{ url_for('profiles') }}"{% if nav == 'profiles' %} aria-current="page"{% endif %}><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.6-3.6 3.2-5.5 6.5-5.500s5.9 1.9 6.5 5.500M16 4.800a3.5 3.5 0 0 1 0 6.400M18.5 14.800c1.7.8 2.7 2.5 3 5.2"/></svg>Profiles</a>
+  <a class="write" href="{{ url_for('compose_many') }}"{% if nav == 'write' %} aria-current="page"{% endif %} aria-label="Write a post"><span class="dot"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></span><b>Write a post</b></a>
+  <a href="{{ url_for('insights') }}"{% if nav == 'insights' %} aria-current="page"{% endif %}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>Insights</a>
+  <a href="{{ url_for('settings') }}"{% if nav == 'settings' %} aria-current="page"{% endif %}><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/></svg>More</a>
+  <div class="foot"><form method="post" action="{{ url_for('logout') }}"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><button>Sign out</button></form></div>
+</nav>
+{% endif %}
+<main>
 {% for message in get_flashed_messages() %}<div class="flash">{{ message }}</div>{% endfor %}
 {% block body %}{% endblock %}
 <footer class="muted"><a href="{{ url_for('privacy') }}">Privacy Policy</a> &middot; <a href="{{ url_for('terms') }}">Terms of Service</a>{% if contact_email %} &middot; <a href="mailto:{{ contact_email }}">{{ contact_email }}</a>{% endif %}<br>Mojo Social Hub is run by Mojo Systems LLC.</footer>
+</main>
 </body>
 </html>

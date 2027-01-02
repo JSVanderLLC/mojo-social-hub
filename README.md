@@ -104,5 +104,5 @@ be read and every account has to be connected again.
     hub/app.py            pages and the sign-in flow
     hub/store.py          database and token encryption
     hub/providers/        one module per network
-    tests/                113 tests against stand-in networks
+    tests/                118 tests against stand-in networks
     deploy/               systemd unit and nginx site

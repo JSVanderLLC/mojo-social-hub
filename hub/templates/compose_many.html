@@ -1,6 +1,8 @@
 {% extends "base.html" %}
+{% from "_bits.html" import net %}
+{% set nav = 'write' %}
 {% block body %}
-<h2>Write a post</h2>
+<h1 class="title">{{ 'Review your post' if step == 'review' else 'Write a post' }}</h1>
 {% if problem %}<div class="flash problem">{{ problem }}</div>{% endif %}
 {% if step == 'review' %}
 <p>This is exactly what will be published{% if send_at %} on <strong>{{ send_at|when }}</strong>{% endif %}. Nothing has been sent yet.</p>
@@ -8,13 +10,13 @@
 {% if image_url %}<p class="muted">Picture: <code>{{ image_url }}</code></p>{% endif %}
 <p>It goes to {{ targets|length }} profile{{ '' if targets|length == 1 else 's' }}:</p>
 {% for target in targets %}
-<div class="card"><strong>{{ target.label }}</strong> {{ target.account_name }}
+<div class="card"><div class="who">{{ net(target.provider) }}<div><strong>{{ target.account_name }}</strong><span class="muted">{{ target.label }}</span></div></div>
   {% if target.text %}<div class="muted">With its own caption:</div><blockquote>{{ target.text }}</blockquote>{% endif %}
   {% if target in skipped %}<div class="muted">Text only here. The hub cannot send a picture to {{ target.label }} yet.</div>{% endif %}
 </div>
 {% endfor %}
 {% if has_x %}<p class="muted">X charges about 1.5 cents for a post, and about 20 cents if it contains a link.</p>{% endif %}
-<div class="row" style="justify-content:flex-start">
+<div class="row start" style="margin-top:16px">
   {% for action, label in (('publish', 'Schedule' if send_at else 'Publish now'), ('edit', 'Edit')) %}
   <form method="post">
     <input type="hidden" name="csrf" value="{{ csrf_token() }}">
@@ -24,25 +26,31 @@
     <input type="hidden" name="when" value="{{ when }}">
     <input type="hidden" name="ticket" value="{{ ticket }}">
     <input type="hidden" name="step" value="{{ action }}">
-    <button{% if action == 'publish' %} class="primary"{% endif %}>{{ label }}</button>
+    <button class="big{% if action == 'publish' %} primary{% endif %}">{{ label }}</button>
   </form>
   {% endfor %}
 </div>
 {% else %}
-<form method="post">
+<p class="lede">Nothing is sent until you have seen the review page.</p>
+<form method="post" class="grid">
+<div>
+  <h2>The post</h2>
   <input type="hidden" name="csrf" value="{{ csrf_token() }}">
   <input type="hidden" name="step" value="review">
-  <p><textarea name="text" rows="6" required>{{ text }}</textarea></p>
-  <p><label>Picture address (optional, JPEG; Instagram needs one)<input type="url" name="image_url" value="{{ image_url }}" placeholder="https://"></label></p>
-  <p>Send it to:</p>
+  <p><label>Text<textarea name="text" rows="7" required placeholder="What do you want to say?">{{ text }}</textarea></label></p>
+  <p><label>Picture address <span class="muted">optional, JPEG; Instagram needs one</span><input type="url" name="image_url" value="{{ image_url }}" placeholder="https://"></label></p>
+  <p><label>When <span class="muted">optional, {{ zone_name }} time; empty publishes right after review</span><input type="datetime-local" name="when" value="{{ when }}"></label></p>
+</div>
+<div>
+  <h2>Send it to</h2>
   {% for profile in profiles %}
-  <div class="card"><label><input type="checkbox" name="to" value="{{ profile.key }}"{% if profile.key in chosen %} checked{% endif %}> <strong>{{ profile.label }}</strong> {{ profile.account_name }}</label>
+  <div class="card"><label class="pick"><input type="checkbox" name="to" value="{{ profile.key }}"{% if profile.key in chosen %} checked{% endif %}>{{ net(profile.provider) }}<span><strong>{{ profile.account_name }}</strong><span class="muted">{{ profile.label }}</span></span></label>
     <details{% if profile.text %} open{% endif %}><summary class="muted">Different caption here</summary>
       <p><textarea name="caption:{{ profile.key }}" rows="3" placeholder="Leave empty to use the text above">{{ profile.text }}</textarea></p></details></div>
-  {% else %}<p class="muted">Nothing connected yet. <a href="{{ url_for('home') }}">Connect a profile first.</a></p>{% endfor %}
+  {% else %}<div class="empty">Nothing connected yet. <a href="{{ url_for('profiles') }}">Connect a profile first.</a></div>{% endfor %}
   {% if has_x %}<p class="muted">X charges about 1.5 cents for a post, and about 20 cents if it contains a link.</p>{% endif %}
-  <p><label>When (optional, {{ zone_name }} time). Leave empty to publish right after review.<input type="datetime-local" name="when" value="{{ when }}"></label></p>
-  <button class="primary">Review</button>
+  <p><button class="primary big">Review</button></p>
+</div>
 </form>
 {% endif %}
 {% endblock %}

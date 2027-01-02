@@ -1,0 +1,6 @@
+{% macro net(provider) %}<span class="net {{ provider }}" aria-hidden="true">{{ {'x': 'X', 'facebook': 'Fb', 'instagram': 'Ig', 'linkedin': 'in', 'threads': 'Th', 'tiktok': 'Tk'}.get(provider, '?') }}</span>{% endmacro %}
+{% macro state(item) %}{% if item.sent == 0 and item.send_at %}<span class="chip planned">Scheduled</span>{% elif item.sent == 0 %}<span class="chip draft">Draft</span>{% elif item.sent == item.total %}<span class="chip good">Sent to {{ item.total }}</span>{% else %}<span class="chip bad">{{ item.sent }} of {{ item.total }} sent</span>{% endif %}{% endmacro %}
+{% macro post_card(item) %}
+<div class="card"><div class="row">{{ state(item) }}<span class="muted fill">{% if item.sent == 0 and item.send_at %}{{ item.send_at|when }}{% else %}{{ item.total }} profile{{ '' if item.total == 1 else 's' }}{% endif %}</span><a class="button" href="{{ url_for('sent', broadcast=item.id) }}">{{ 'Review' if item.sent == 0 else 'See results' }}</a></div>
+  <blockquote class="clip">{{ item.text }}</blockquote></div>
+{% endmacro %}

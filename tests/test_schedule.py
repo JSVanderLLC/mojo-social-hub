@@ -58,7 +58,7 @@ def test_scheduling_sends_nothing_until_the_time_comes(app, cfg, http, signed_in
     assert "Scheduled for" in page and "sends it by itself" in page
     assert app.extensions["hub_send_due"]() == 0
     assert http.calls == [] and statuses(cfg) == ["pending", "pending"]
-    assert "Scheduled for" in signed_in.get("/hub").get_data(as_text=True)
+    assert "chip planned" in signed_in.get("/hub").get_data(as_text=True)
 
     make_due(cfg)
     assert app.extensions["hub_send_due"]() == 2

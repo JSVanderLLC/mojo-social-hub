@@ -338,6 +338,17 @@ class Store:
                 (owner, limit)).fetchall()
         return [dict(row) for row in rows]
 
+    def delivery_counts(self, owner):
+        """How many posts reached each profile, and how many did not, for the insights page."""
+        with closing(self._connect()) as db:
+            rows = db.execute(
+                "SELECT provider, account_id, MAX(account_name) AS account_name,"
+                " COALESCE(SUM(status='sent'), 0) AS sent, COALESCE(SUM(status='failed'), 0) AS failed,"
+                " MAX(CASE WHEN status='sent' THEN updated_at END) AS last_sent"
+                " FROM deliveries WHERE owner=? GROUP BY provider, account_id ORDER BY sent DESC, provider",
+                (owner,)).fetchall()
+        return [dict(row) for row in rows]
+
     def set_schedule(self, owner, broadcast, send_at):
         """Set or clear when a post goes out. False once any profile has it or may have it."""
         with closing(self._connect()) as db, db:

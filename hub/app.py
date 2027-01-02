@@ -302,21 +302,49 @@ def create_app(config=None, http=None):
         after = session.pop("next", None)
         if after and after.startswith("/oauth/authorize?"):
             return redirect(after)  # an assistant was waiting for this sign-in
+        connections = labelled_connections()
+        broadcasts = store.list_broadcasts(g.account["id"], limit=30)
+        posts = store.list_posts(g.account["id"])
+        for post in posts:
+            post["label"] = NETWORKS[post["provider"]].LABEL
+        return render_template(
+            "home.html", connections=connections, posts=posts,
+            scheduled=sorted((b for b in broadcasts if b["sent"] == 0 and b["send_at"]), key=lambda b: b["send_at"]),
+            drafts=[b for b in broadcasts if b["sent"] == 0 and not b["send_at"]],
+            recent=[b for b in broadcasts if b["sent"]][:10],
+            can_compose=any(c["provider"] != tiktok.NAME for c in connections))
+
+    def labelled_connections():
+        connections = store.list_connections(g.account["id"])
+        for conn in connections:
+            conn["label"] = NETWORKS[conn["provider"]].LABEL
+        return connections
+
+    @app.get("/hub/profiles")
+    @login_required
+    def profiles():
         sign_ins = [{
             "name": name, "label": module.LABEL, "configured": module.configured(cfg),
             "callback": cfg.callback_url(name),
         } for name, module in SIGN_INS.items() if may_connect(name)]
-        connections = store.list_connections(g.account["id"])
-        for conn in connections:
-            conn["label"] = NETWORKS[conn["provider"]].LABEL
-        posts = store.list_posts(g.account["id"])
-        for post in posts:
-            post["label"] = NETWORKS[post["provider"]].LABEL
-        return render_template("home.html", sign_ins=sign_ins, connections=connections,
-                               posts=posts, now=int(time.time()),
-                               broadcasts=store.list_broadcasts(g.account["id"]),
-                               assistants=store.list_grants(g.account["id"]), mcp_url=f"{cfg.base_url}/mcp",
-                               can_compose=any(c["provider"] != tiktok.NAME for c in connections))
+        return render_template("profiles.html", sign_ins=sign_ins, connections=labelled_connections(),
+                               now=int(time.time()))
+
+    @app.get("/hub/insights")
+    @login_required
+    def insights():
+        counts = store.delivery_counts(g.account["id"])
+        for row in counts:
+            row["label"] = NETWORKS[row["provider"]].LABEL
+        return render_template("insights.html", counts=counts,
+                               sent=sum(row["sent"] for row in counts), failed=sum(row["failed"] for row in counts),
+                               profiles=len(store.list_connections(g.account["id"])))
+
+    @app.get("/hub/settings")
+    @login_required
+    def settings():
+        return render_template("settings.html", now=int(time.time()), mcp_url=f"{cfg.base_url}/mcp",
+                               assistants=store.list_grants(g.account["id"]))
 
     # ---- connect an account -------------------------------------------
     @app.post("/connect/<name>")
@@ -327,7 +355,7 @@ def create_app(config=None, http=None):
             abort(404)
         if not module.configured(cfg):
             flash(f"{module.LABEL} has no app keys on the server yet.")
-            return redirect(url_for("home"))
+            return redirect(url_for("profiles"))
         state = secrets.token_urlsafe(32)
         verifier = secrets.token_urlsafe(64)
         session["oauth"] = {"name": name, "state": state, "verifier": verifier,
@@ -348,28 +376,28 @@ def create_app(config=None, http=None):
                 or time.time() - pending["at"] > STATE_TTL
                 or not hmac.compare_digest(pending["state"], request.args.get("state", ""))):
             flash("That sign-in could not be matched to a request from this hub. Start again.")
-            return redirect(url_for("home"))
+            return redirect(url_for("profiles"))
         if request.args.get("error") or not request.args.get("code"):
             flash(f"{module.LABEL} sign-in was cancelled or refused.")
-            return redirect(url_for("home"))
+            return redirect(url_for("profiles"))
         try:
             connections = module.finish(cfg, request.args["code"], pending["verifier"], session=http)
         except ProviderError as exc:
             flash(str(exc))
-            return redirect(url_for("home"))
+            return redirect(url_for("profiles"))
         for conn in connections:
             store.save_connection(g.account["id"], conn["provider"], conn["account_id"],
                                   conn["account_name"], conn["secrets"], conn["expires_at"])
         names = ", ".join(c["account_name"] for c in connections)
         flash(f"Connected: {names}.")
-        return redirect(url_for("home"))
+        return redirect(url_for("profiles"))
 
     @app.post("/disconnect/<provider>/<account_id>")
     @login_required
     def disconnect(provider, account_id):
         store.delete_connection(g.account["id"], provider, account_id)
         flash("Removed from the hub. To fully revoke access, also remove the app in that network's settings.")
-        return redirect(url_for("home"))
+        return redirect(url_for("profiles"))
 
     # ---- one post to several profiles: write, review, publish, results ---
     def check_post(text, image_url, targets):

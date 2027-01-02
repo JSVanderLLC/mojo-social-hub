@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% from "_bits.html" import net %}
+{% set nav = 'insights' %}
+{% block body %}
+<h1 class="title">Insights</h1>
+<p class="lede">What the hub has sent so far. Views, likes and replies from each network are not read yet; they will show here, per post and per profile.</p>
+<div class="tiles">
+  <div class="tile"><b>{{ sent }}</b><span>Posts delivered</span></div>
+  <div class="tile"><b>{{ failed }}</b><span>Not delivered</span></div>
+  <div class="tile"><b>{{ profiles }}</b><span>Profiles connected</span></div>
+  <div class="tile"><b>&ndash;</b><span>Views and likes (coming)</span></div>
+</div>
+<h2>By profile</h2>
+{% for row in counts %}
+<div class="card"><div class="row"><div class="who">{{ net(row.provider) }}<div><strong>{{ row.account_name }}</strong><span class="muted">{{ row.label }}</span></div></div>
+  <div class="row"><span class="chip good">{{ row.sent }} sent</span>{% if row.failed %}<span class="chip bad">{{ row.failed }} not sent</span>{% endif %}</div></div></div>
+{% else %}<div class="empty">Nothing to count yet. Posts you send from Write a post are counted here.</div>{% endfor %}
+{% endblock %}
