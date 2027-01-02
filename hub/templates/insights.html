@@ -3,16 +3,44 @@
 {% set nav = 'insights' %}
 {% block body %}
 <h1 class="title">Insights</h1>
-<p class="lede">What the hub has sent so far. Views, likes and replies from each network are not read yet; they will show here, per post and per profile.</p>
+<p class="lede">How your posts did on Instagram, Facebook and X. The hub reads the numbers once a day and keeps a copy of each day, because the networks drop some of them later.</p>
 <div class="tiles">
-  <div class="tile"><b>{{ sent }}</b><span>Posts delivered</span></div>
+  <div class="tile"><b>{{ posts|length }}</b><span>Posts measured</span></div>
+  <div class="tile"><b>{{ readable|length }}</b><span>Profiles measured</span></div>
+  <div class="tile"><b>{{ sent }}</b><span>Delivered by the hub</span></div>
   <div class="tile"><b>{{ failed }}</b><span>Not delivered</span></div>
-  <div class="tile"><b>{{ profiles }}</b><span>Profiles connected</span></div>
-  <div class="tile"><b>&ndash;</b><span>Views and likes (coming)</span></div>
 </div>
-<h2>By profile</h2>
-{% for row in counts %}
-<div class="card"><div class="row"><div class="who">{{ net(row.provider) }}<div><strong>{{ row.account_name }}</strong><span class="muted">{{ row.label }}</span></div></div>
-  <div class="row"><span class="chip good">{{ row.sent }} sent</span>{% if row.failed %}<span class="chip bad">{{ row.failed }} not sent</span>{% endif %}</div></div></div>
-{% else %}<div class="empty">Nothing to count yet. Posts you send from Write a post are counted here.</div>{% endfor %}
+<div class="grid">
+<div>
+  <h2>Results by post</h2>
+  {% for post in posts %}
+  <div class="card">
+    <div class="row"><div class="who">{{ net(post.provider) }}<div><strong>{{ post.account_name }}</strong><span class="muted">{{ post.label }}{% if post.kind != 'post' %} {{ post.kind }}{% endif %}{% if post.posted_at %} &middot; {{ post.posted_at|when }}{% endif %}</span></div></div>
+      {% if post.against_usual is not none %}<span class="chip {{ 'good' if post.against_usual >= 1.2 else 'bad' if post.against_usual <= 0.8 else '' }}">{{ post.against_usual }}&times; your usual</span>{% endif %}</div>
+    {% if post.text %}<blockquote class="clip">{{ post.text }}</blockquote>{% endif %}
+    <div class="row start">{% for words, value in post.shown %}<span class="chip"><strong>{{ value }}</strong> {{ words }}</span>{% else %}<span class="muted">No numbers for this {{ post.kind }} yet.</span>{% endfor %}</div>
+    <details{% if not post.labels %} class="muted"{% endif %}><summary class="muted">{{ 'Labels: ' ~ post.labels if post.labels else 'Add labels' }}</summary>
+      <form method="post" action="{{ url_for('label_result', provider=post.provider, account_id=post.account_id, remote_id=post.remote_id) }}" class="row">
+        <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+        <label class="fill">Labels, separated by commas<input type="text" name="labels" value="{{ post.labels }}" placeholder="tip, video, question opening, music"></label>
+        <button>Save</button>
+      </form></details>
+  </div>
+  {% else %}<div class="empty">No numbers yet. {% if readable %}The hub reads them once a day, or press Read the numbers now.{% else %}Connect Instagram, Facebook or X to see results here.{% endif %}</div>{% endfor %}
+</div>
+<div>
+  <h2>Where the numbers come from</h2>
+  {% for conn in readable %}
+  <div class="card"><div class="who">{{ net(conn.provider) }}<div><strong>{{ conn.account_name }}</strong><span class="muted">{{ conn.label }} &middot; {{ 'read ' ~ conn.checked if conn.checked else 'not read yet' }}</span></div></div>
+    {% if conn.note %}<p class="muted">{{ conn.note }}</p>{% endif %}</div>
+  {% else %}<div class="empty">Nothing connected that the hub can measure yet.</div>{% endfor %}
+  {% if readable %}<form method="post" action="{{ url_for('check_results') }}"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><button>Read the numbers now</button></form>
+  <p class="muted">X is read once a day, because X charges about a tenth of a cent for each post it reports. Compare a post with others on the same profile: each network counts views its own way.</p>{% endif %}
+  <h2>Delivered by the hub</h2>
+  {% for row in counts %}
+  <div class="card"><div class="row"><div class="who">{{ net(row.provider) }}<div><strong>{{ row.account_name }}</strong><span class="muted">{{ row.label }}</span></div></div>
+    <div class="row"><span class="chip good">{{ row.sent }} sent</span>{% if row.failed %}<span class="chip bad">{{ row.failed }} not sent</span>{% endif %}</div></div></div>
+  {% else %}<div class="empty">Nothing to count yet. Posts you send from Write a post are counted here.</div>{% endfor %}
+</div>
+</div>
 {% endblock %}
