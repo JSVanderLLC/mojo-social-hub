@@ -69,6 +69,28 @@ CREATE TABLE IF NOT EXISTS deliveries (
     tries        INTEGER NOT NULL DEFAULT 0,
     updated_at   INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS oauth_clients (
+    client_id     TEXT PRIMARY KEY,
+    name          TEXT NOT NULL,
+    redirect_uris TEXT NOT NULL,
+    created_at    INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS grants (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    owner        INTEGER NOT NULL,
+    client_id    TEXT NOT NULL,
+    client_name  TEXT NOT NULL,
+    can_publish  INTEGER NOT NULL DEFAULT 0,
+    created_at   INTEGER NOT NULL,
+    last_used_at INTEGER
+);
+CREATE TABLE IF NOT EXISTS oauth_tokens (
+    token_hash   TEXT PRIMARY KEY,
+    kind         TEXT NOT NULL,
+    grant_id     INTEGER,
+    expires_at   INTEGER NOT NULL,
+    data         TEXT NOT NULL DEFAULT '{}'
+);
 CREATE TABLE IF NOT EXISTS attempts (
     id           INTEGER PRIMARY KEY AUTOINCREMENT,
     delivery     INTEGER NOT NULL,
@@ -167,6 +189,9 @@ class Store:
             db.execute("DELETE FROM posts WHERE owner=?", (account,))
             for table in ("attempts", "deliveries", "broadcasts"):
                 db.execute(f"DELETE FROM {table} WHERE owner=?", (account,))
+            db.execute("DELETE FROM oauth_tokens WHERE grant_id IN (SELECT id FROM grants WHERE owner=?)",
+                       (account,))
+            db.execute("DELETE FROM grants WHERE owner=?", (account,))
             db.execute("DELETE FROM links WHERE reset_account=?", (account,))
             db.execute("DELETE FROM accounts WHERE id=?", (account,))
 
@@ -251,6 +276,20 @@ class Store:
         return [dict(row) for row in rows]
 
     # ---- one post sent to several profiles --------------------------------
+    def discard_broadcast(self, owner, broadcast):
+        """Delete a post nothing was sent from. False if any profile has it or may have it."""
+        with closing(self._connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            busy = db.execute("SELECT 1 FROM deliveries WHERE owner=? AND broadcast=?"
+                              " AND status IN ('sent', 'sending')", (owner, broadcast)).fetchone()
+            if busy:
+                return False
+            db.execute("DELETE FROM attempts WHERE owner=? AND delivery IN"
+                       " (SELECT id FROM deliveries WHERE owner=? AND broadcast=?)", (owner, owner, broadcast))
+            db.execute("DELETE FROM deliveries WHERE owner=? AND broadcast=?", (owner, broadcast))
+            db.execute("DELETE FROM broadcasts WHERE owner=? AND id=?", (owner, broadcast))
+            return True
+
     def create_broadcast(self, owner, ticket, text, image_url, targets):
         """Store a post and one pending delivery per profile. Returns (id, created).
 
@@ -295,6 +334,11 @@ class Store:
                 (owner, limit)).fetchall()
         return [dict(row) for row in rows]
 
+    def count_recent_broadcasts(self, owner, seconds):
+        row = self._one("SELECT COUNT(*) AS n FROM broadcasts WHERE owner=? AND created_at>=?",
+                        (owner, int(time.time()) - seconds))
+        return row["n"]
+
     def claim_delivery(self, owner, delivery, allow_stuck_before=None):
         """Mark a delivery as being sent, and return it. None if it is not there to take.
 
@@ -329,3 +373,99 @@ class Store:
             rows = db.execute("SELECT ok, detail, at FROM attempts WHERE owner=? AND delivery=? ORDER BY id",
                               (owner, delivery)).fetchall()
         return [dict(row) for row in rows]
+
+    # ---- assistants (Claude, ChatGPT) that connect with OAuth ---------------
+    MAX_CLIENTS = 500
+
+    def register_client(self, name, redirect_uris):
+        """Remember an app that asked to connect. It can do nothing until a person approves it."""
+        client_id = random.token_urlsafe(24)
+        now = int(time.time())
+        with closing(self._connect()) as db, db:
+            # Anyone can register, so keep the table bounded: drop the oldest never-approved ones.
+            db.execute(
+                "DELETE FROM oauth_clients WHERE client_id NOT IN (SELECT client_id FROM grants)"
+                " AND client_id NOT IN (SELECT client_id FROM oauth_clients"
+                " ORDER BY created_at DESC LIMIT ?)", (self.MAX_CLIENTS - 1,))
+            db.execute("INSERT INTO oauth_clients (client_id, name, redirect_uris, created_at) VALUES (?, ?, ?, ?)",
+                       (client_id, name[:80], json.dumps(redirect_uris), now))
+        return client_id
+
+    def get_client(self, client_id):
+        row = self._one("SELECT * FROM oauth_clients WHERE client_id=?", (client_id,))
+        if row:
+            row["redirect_uris"] = json.loads(row["redirect_uris"])
+        return row
+
+    def _issue(self, db, kind, lifetime, grant_id=None, data=None):
+        token = random.token_urlsafe(32)
+        db.execute("INSERT INTO oauth_tokens (token_hash, kind, grant_id, expires_at, data) VALUES (?, ?, ?, ?, ?)",
+                   (_digest(token), kind, grant_id, int(time.time()) + lifetime, json.dumps(data or {})))
+        return token
+
+    def create_code(self, lifetime, data):
+        """A one-time code handed to the app after the person approves."""
+        with closing(self._connect()) as db, db:
+            db.execute("DELETE FROM oauth_tokens WHERE expires_at<?", (int(time.time()),))
+            return self._issue(db, "code", lifetime, data=data)
+
+    def _take(self, db, kind, token):
+        row = db.execute("DELETE FROM oauth_tokens WHERE token_hash=? AND kind=? AND expires_at>=? RETURNING *",
+                         (_digest(token), kind, int(time.time()))).fetchone()
+        return dict(row, data=json.loads(row["data"])) if row else None
+
+    def peek_code(self, code):
+        row = self._one("SELECT data FROM oauth_tokens WHERE token_hash=? AND kind='code' AND expires_at>=?",
+                        (_digest(code), int(time.time())))
+        return json.loads(row["data"]) if row else None
+
+    def redeem_code(self, code, access_ttl, refresh_ttl):
+        """Use up a code: create the grant and its first tokens. None if the code is no good."""
+        with closing(self._connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            row = self._take(db, "code", code)
+            if row is None:
+                return None
+            data = row["data"]
+            grant = db.execute(
+                "INSERT INTO grants (owner, client_id, client_name, can_publish, created_at) VALUES (?, ?, ?, ?, ?)",
+                (data["owner"], data["client_id"], data["client_name"], int(data["can_publish"]),
+                 int(time.time()))).lastrowid
+            return (self._issue(db, "access", access_ttl, grant),
+                    self._issue(db, "refresh", refresh_ttl, grant, {"client_id": data["client_id"]}))
+
+    def rotate_refresh(self, token, client_id, access_ttl, refresh_ttl):
+        """Swap a refresh token for a new pair. The old one stops working."""
+        with closing(self._connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            row = self._take(db, "refresh", token)
+            if row is None or row["data"].get("client_id") != client_id:
+                return None
+            if db.execute("SELECT 1 FROM grants WHERE id=?", (row["grant_id"],)).fetchone() is None:
+                return None
+            return (self._issue(db, "access", access_ttl, row["grant_id"]),
+                    self._issue(db, "refresh", refresh_ttl, row["grant_id"], {"client_id": client_id}))
+
+    def grant_for_access(self, token):
+        """The grant an access token belongs to, or None."""
+        now = int(time.time())
+        with closing(self._connect()) as db, db:
+            row = db.execute(
+                "SELECT g.* FROM oauth_tokens t JOIN grants g ON g.id=t.grant_id"
+                " WHERE t.token_hash=? AND t.kind='access' AND t.expires_at>=?",
+                (_digest(token), now)).fetchone()
+            if row:
+                db.execute("UPDATE grants SET last_used_at=? WHERE id=?", (now, row["id"]))
+        return dict(row) if row else None
+
+    def list_grants(self, owner):
+        with closing(self._connect()) as db:
+            rows = db.execute("SELECT * FROM grants WHERE owner=? ORDER BY created_at DESC, id DESC",
+                              (owner,)).fetchall()
+        return [dict(row) for row in rows]
+
+    def revoke_grant(self, owner, grant):
+        with closing(self._connect()) as db, db:
+            db.execute("DELETE FROM oauth_tokens WHERE grant_id IN (SELECT id FROM grants WHERE id=? AND owner=?)",
+                       (grant, owner))
+            db.execute("DELETE FROM grants WHERE id=? AND owner=?", (grant, owner))

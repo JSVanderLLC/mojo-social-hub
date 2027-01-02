@@ -22,6 +22,12 @@ network really gives before the library, composer and calendar are built on top.
   A delivery the hub was cut off from mid-send is never resent until you tick that
   you looked at the profile. Sending happens while the page loads; there is no
   background worker or scheduling yet.
+- **Use the hub from Claude or ChatGPT.** Add `https://hub.mojosystems.io/mcp` as a
+  custom connector. The assistant sends you to the hub to sign in and approve it.
+  By default it can only prepare posts, which you publish in the hub; tick
+  "Prepare and publish" to let it publish a post it prepared when you tell it to.
+  It never sees passwords or network keys, its own tokens are stored hashed, and
+  "Remove" on the home page cuts it off. Code is in `hub/assistant.py`.
 - **Test post** has two steps. You write, the hub shows exactly what will be
   published, and only "Publish now" sends it.
 - **Read replies** lists replies or comments on a post sent from the hub. On X
@@ -91,5 +97,5 @@ be read and every account has to be connected again.
     hub/app.py            pages and the sign-in flow
     hub/store.py          database and token encryption
     hub/providers/        one module per network
-    tests/                82 tests against stand-in networks
+    tests/                101 tests against stand-in networks
     deploy/               systemd unit and nginx site

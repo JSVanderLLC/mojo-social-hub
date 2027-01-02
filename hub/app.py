@@ -11,9 +11,10 @@ from flask import (Flask, abort, flash, g, redirect, render_template, request,
                    session, url_for)
 from werkzeug.security import check_password_hash, generate_password_hash
 
+from . import assistant
 from .config import Config
 from .providers import NETWORKS, SIGN_INS, ProviderError, linkedin, tiktok
-from .store import OWNER_ID, SENDING, Store
+from .store import FAILED, OWNER_ID, PENDING, SENDING, Store
 
 STATE_TTL = 600  # seconds a sign-in attempt stays valid
 INVITE_TTL = 14 * 86400
@@ -22,6 +23,7 @@ MIN_PASSWORD = 10
 TEXT_ONLY = ("x", linkedin.NAME)  # networks the hub cannot send a picture to yet
 NO_REPLIES = (tiktok.NAME, linkedin.NAME)  # networks whose replies the hub may not read
 NEEDS_PICTURE = ("instagram",)
+NO_CSRF = ("mcp", "oauth_register", "oauth_token")  # called by apps with a token or a one-time code, not by a browser form
 STUCK_AFTER = 120  # seconds before a delivery left mid-send may be tried again
 MAX_TARGETS = 20
 
@@ -67,7 +69,10 @@ def create_app(config=None, http=None):
         return wrapped
 
     def sign_in(account):
+        after = session.get("next")
         session.clear()
+        if after:
+            session["next"] = after
         session["account"], session["version"] = account["id"], account["version"]
         session.permanent = True
 
@@ -95,7 +100,7 @@ def create_app(config=None, http=None):
 
     @app.before_request
     def check_csrf():
-        if request.method == "POST":
+        if request.method == "POST" and request.endpoint not in NO_CSRF:
             if request.endpoint == "tiktok_draft" and g.account:
                 # Set before the form is read. Only a signed-in account may send a large body.
                 request.max_content_length = tiktok.MAX_VIDEO_BYTES + 64 * 1024
@@ -288,6 +293,9 @@ def create_app(config=None, http=None):
     @app.get("/hub")
     @login_required
     def home():
+        after = session.pop("next", None)
+        if after and after.startswith("/oauth/authorize?"):
+            return redirect(after)  # an assistant was waiting for this sign-in
         sign_ins = [{
             "name": name, "label": module.LABEL, "configured": module.configured(cfg),
             "callback": cfg.callback_url(name),
@@ -301,6 +309,7 @@ def create_app(config=None, http=None):
         return render_template("home.html", sign_ins=sign_ins, connections=connections,
                                posts=posts, now=int(time.time()),
                                broadcasts=store.list_broadcasts(g.account["id"]),
+                               assistants=store.list_grants(g.account["id"]), mcp_url=f"{cfg.base_url}/mcp",
                                can_compose=any(c["provider"] != tiktok.NAME for c in connections))
 
     # ---- connect an account -------------------------------------------
@@ -447,7 +456,34 @@ def create_app(config=None, http=None):
             delivery["stuck"] = (delivery["status"] == SENDING
                                  and now - delivery["updated_at"] > STUCK_AFTER)
         return render_template("sent.html", broadcast=found,
-                               done=sum(d["status"] == "sent" for d in found["deliveries"]))
+                               done=sum(d["status"] == "sent" for d in found["deliveries"]),
+                               waiting=sum(d["status"] in (PENDING, FAILED) for d in found["deliveries"]),
+                               untouched=all(d["status"] in (PENDING, FAILED) for d in found["deliveries"]))
+
+    @app.post("/sent/<int:broadcast>/publish")
+    @login_required
+    def publish_rest(broadcast):
+        """Send every profile of this post that has not been sent. Used for an assistant's draft."""
+        found = store.get_broadcast(g.account["id"], broadcast)
+        if found is None:
+            abort(404)
+        for delivery in found["deliveries"]:
+            if delivery["status"] in (PENDING, FAILED):
+                claimed = store.claim_delivery(g.account["id"], delivery["id"])
+                if claimed:
+                    deliver(found, claimed)
+        return redirect(url_for("sent", broadcast=broadcast))
+
+    @app.post("/sent/<int:broadcast>/discard")
+    @login_required
+    def discard(broadcast):
+        if store.get_broadcast(g.account["id"], broadcast) is None:
+            abort(404)
+        if store.discard_broadcast(g.account["id"], broadcast):
+            flash("Draft discarded. Nothing was sent.")
+            return redirect(url_for("home"))
+        flash("This one has already gone to a profile, so it stays in the list.")
+        return redirect(url_for("sent", broadcast=broadcast))
 
     @app.post("/sent/<int:broadcast>/retry/<int:delivery>")
     @login_required
@@ -464,6 +500,9 @@ def create_app(config=None, http=None):
         else:
             deliver(found, claimed)
         return redirect(url_for("sent", broadcast=broadcast))
+
+    assistant.install(app, store, cfg, check_post=check_post, deliver=deliver,
+                      text_only=TEXT_ONLY, needs_picture=NEEDS_PICTURE)
 
     # ---- test post: write, review, then publish ------------------------
     @app.route("/post/<provider>/<account_id>", methods=["GET", "POST"])

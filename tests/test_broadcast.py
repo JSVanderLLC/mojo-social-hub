@@ -185,8 +185,8 @@ def test_another_business_cannot_see_or_retry(app, cfg, http, signed_in):
 
 
 def test_home_offers_the_composer_and_lists_results(app, http, signed_in):
-    assert b"Write a post for several profiles" not in signed_in.get("/hub").data
+    assert b"Write a post<" not in signed_in.get("/hub").data
     three_profiles(app, http)
     publish(signed_in, ["x:42", "facebook:77"])
     html = signed_in.get("/hub").get_data(as_text=True)
-    assert "Write a post for several profiles" in html and "2 of 2 sent" in html
+    assert "Write a post<" in html and "2 of 2 sent" in html
